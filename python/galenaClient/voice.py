@@ -1,6 +1,5 @@
-"""Galena's voice: a line of text becomes a WAV file through ElevenLabs, and every line made is kept."""
-import hashlib
-import os
+"""Galena's voice: a line of text becomes sound through ElevenLabs. Nothing is kept here; what is worth keeping is saved
+on purpose, in the phrase bank."""
 import wave
 
 import requests
@@ -30,10 +29,6 @@ class VoiceError(Exception):
   pass
 
 
-def speechFolder():
-  return os.path.join(os.environ["LOCALAPPDATA"], "galena", "speech")
-
-
 def failureDetail(response):
   try:
     return response.json()["detail"]["message"]
@@ -41,33 +36,22 @@ def failureDetail(response):
     return response.text[:200]
 
 
-class Voice:
-  """Makes recordings in a folder; a line already made with the same delivery is read from there, not made again."""
+def writeRecording(path, sound):
+  with wave.open(path, "wb") as recording:
+    recording.setnchannels(1)
+    recording.setsampwidth(2)
+    recording.setframerate(samplesPerSecond)
+    recording.writeframes(sound)
 
-  def __init__(self, folder, transport=None):
-    self.folder = folder
+
+class Voice:
+  def __init__(self, transport=None):
     self.transport = transport
 
-  def record(self, text, mood):
-    """The WAV file of a line in a mood's delivery, and whether ElevenLabs had to make it."""
+  def synthesize(self, text, mood):
+    """The sound of a line in a mood's delivery, made by ElevenLabs each time it is asked for."""
     tag = deliveryTags.get(mood)
     spoken = f"{tag} {text}" if tag else text
-    identity = "\n".join((voiceID, modelID, str(samplesPerSecond), spoken))
-    path = os.path.join(self.folder, hashlib.sha256(identity.encode("utf-8")).hexdigest() + ".wav")
-    if os.path.exists(path):
-      return path, False
-    sound = self.synthesize(spoken)
-    os.makedirs(self.folder, exist_ok=True)
-    partial = path + ".partial"
-    with wave.open(partial, "wb") as recording:
-      recording.setnchannels(1)
-      recording.setsampwidth(2)
-      recording.setframerate(samplesPerSecond)
-      recording.writeframes(sound)
-    os.replace(partial, path)
-    return path, True
-
-  def synthesize(self, spoken):
     session = requests.Session()
     if self.transport is not None:
       session.mount(apiURL, self.transport)

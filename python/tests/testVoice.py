@@ -1,8 +1,5 @@
 import json
-import os
-import tempfile
 import unittest
-import wave
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,22 +34,23 @@ class RecordingTransport(BaseAdapter):
     pass
 
 
-class VoiceRecordings(unittest.TestCase):
+def spokenTexts(transport):
+  return [json.loads(request.body)["text"] for request in transport.requests]
+
+
+class VoiceSynthesis(unittest.TestCase):
   def setUp(self):
-    self.folder = tempfile.TemporaryDirectory()
-    self.addCleanup(self.folder.cleanup)
-    self.speech = os.path.join(self.folder.name, "speech")
     patcher = mock.patch.object(voice, "readSecret", return_value={"apiKey": apiKey})
     self.readSecret = patcher.start()
     self.addCleanup(patcher.stop)
 
   def voiceAnswering(self, *answers):
     self.transport = RecordingTransport(answers)
-    return voice.Voice(self.speech, self.transport)
+    return voice.Voice(self.transport)
 
-  def testANewLineIsAskedOfElevenLabsInTheMoodsDelivery(self):
+  def testALineIsAskedOfElevenLabsInTheMoodsDelivery(self):
     sound = toneSamples(0.25)
-    path, newRecording = self.voiceAnswering((200, sound)).record("Nothing caught fire.", "dry")
+    self.assertEqual(self.voiceAnswering((200, sound)).synthesize("Nothing caught fire.", "dry"), sound)
     request = self.transport.requests[0]
     address = urlsplit(request.url)
     self.assertEqual((request.method, address.netloc, address.path),
@@ -61,46 +59,28 @@ class VoiceRecordings(unittest.TestCase):
     self.assertEqual(request.headers["xi-api-key"], apiKey)
     self.assertEqual(json.loads(request.body), {"text": "[deadpan] Nothing caught fire.", "model_id": "eleven_v3"})
     self.readSecret.assert_called_once_with("services/elevenlabs/api")
-    self.assertTrue(newRecording)
-    self.assertEqual(os.path.dirname(path), self.speech)
-    with wave.open(path, "rb") as recording:
-      self.assertEqual((recording.getnchannels(), recording.getsampwidth(), recording.getframerate()), (1, 2, 24000))
-      self.assertEqual(recording.readframes(recording.getnframes()), sound)
 
   def testANeutralLineCarriesNoDeliveryTag(self):
-    self.voiceAnswering((200, toneSamples(0.1))).record("Fine.", "neutral")
-    self.assertEqual(json.loads(self.transport.requests[0].body)["text"], "Fine.")
+    self.voiceAnswering((200, toneSamples(0.1))).synthesize("Fine.", "neutral")
+    self.assertEqual(spokenTexts(self.transport), ["Fine."])
 
-  def testARepeatedLineIsReadFromDisk(self):
-    speaker = self.voiceAnswering((200, toneSamples(0.1)))
-    first = speaker.record("Done.", "pleased")
-    second = speaker.record("Done.", "pleased")
-    self.assertEqual(second, (first[0], False))
-    self.assertEqual(len(self.transport.requests), 1)
-    self.readSecret.assert_called_once_with("services/elevenlabs/api")
-
-  def testTheSameWordsInAnotherMoodAreRecordedAgain(self):
+  def testTheSameLineIsMadeAgainEachTimeItIsAskedFor(self):
     speaker = self.voiceAnswering((200, toneSamples(0.1)), (200, toneSamples(0.2)))
-    pleased, _ = speaker.record("Done.", "pleased")
-    worried, newRecording = speaker.record("Done.", "worried")
-    self.assertNotEqual(pleased, worried)
-    self.assertTrue(newRecording)
-    self.assertEqual([json.loads(request.body)["text"] for request in self.transport.requests],
-      ["[warmly] Done.", "[concerned] Done."])
+    self.assertEqual(speaker.synthesize("Done.", "pleased"), toneSamples(0.1))
+    self.assertEqual(speaker.synthesize("Done.", "pleased"), toneSamples(0.2))
+    self.assertEqual(spokenTexts(self.transport), ["[warmly] Done.", "[warmly] Done."])
 
-  def testARefusalNamesElevenLabsReasonAndLeavesNoRecording(self):
+  def testARefusalNamesElevenLabsReason(self):
     speaker = self.voiceAnswering((401, {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}}))
     with self.assertRaises(voice.VoiceError) as raised:
-      speaker.record("Done.", "pleased")
+      speaker.synthesize("Done.", "pleased")
     self.assertEqual(str(raised.exception), "ElevenLabs answered 401: Invalid API key")
-    self.assertFalse(os.path.exists(self.speech))
 
   def testSoundThatIsNotWholeSamplesIsRefused(self):
     speaker = self.voiceAnswering((200, b"\x01\x02\x03"))
     with self.assertRaises(voice.VoiceError) as raised:
-      speaker.record("Done.", "pleased")
+      speaker.synthesize("Done.", "pleased")
     self.assertEqual(str(raised.exception), "ElevenLabs returned 3 bytes, which is not 16-bit sound")
-    self.assertFalse(os.path.exists(self.speech))
 
 
 if __name__ == "__main__":

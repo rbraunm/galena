@@ -1,7 +1,8 @@
 """The lines Galena says by itself, when there is no Claude session to say them. They are recorded once, into the
 folder the body plays them from, so the body needs neither Python nor ElevenLabs at the moment it speaks."""
 import os
-import shutil
+
+from galenaClient.voice import writeRecording
 
 recordedLines = {
   "login.wav": ("worried", "I can't reach Claude. I think you need to sign in again. Right-click me to do it."),
@@ -14,12 +15,12 @@ def linesFolder():
 
 
 def recordLines(voice, folder):
-  """Puts every recorded line in the folder, and returns which ones ElevenLabs had to make."""
+  """Records every line the folder lacks, and returns which ones. A line is recorded again once its file is deleted."""
   os.makedirs(folder, exist_ok=True)
   made = []
   for name, (mood, text) in recordedLines.items():
-    path, newRecording = voice.record(text, mood)
-    shutil.copyfile(path, os.path.join(folder, name))
-    if newRecording:
+    path = os.path.join(folder, name)
+    if not os.path.exists(path):
+      writeRecording(path, voice.synthesize(text, mood))
       made.append(name)
   return made
