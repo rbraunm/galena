@@ -23,3 +23,7 @@ these are the rules particular to this repo.
 ## Tests
 - Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own, so they show nothing, play nothing, and leave a running Galena alone.
 - Build the body before running them.
+
+## Local tuning
+- `CLAUDE.local.md`, `.claude/settings.local.json` and `local/` are ignored by git. They hold one machine's own tuning for the session that speaks as Galena: its persona, when it speaks, and the context it needs. A clone starts without them; nothing in the repo may depend on them.
+- Galena's tools are registered for this folder alone, so one session, started here, holds the voice. Other sessions message that session; they do not get the tools.
