@@ -42,6 +42,8 @@ struct Options {
   std::wstring renderPath;
   std::string renderMood = "neutral";
   std::string renderLink = "ready";
+  bool renderAsleep = false;
+  bool renderButton = false;
   float renderLevel = 0.0f;
   float renderSeconds = 0.0f;
 };
@@ -79,6 +81,14 @@ Options parseOptions() {
     }
     if (name == L"--diagnostic") {
       options.diagnostic = true;
+      continue;
+    }
+    if (name == L"--asleep") {
+      options.renderAsleep = true;
+      continue;
+    }
+    if (name == L"--button") {
+      options.renderButton = true;
       continue;
     }
     if (index + 1 >= count) {
@@ -241,6 +251,9 @@ class Body {
       case linkMessage:
         link = &requireLink(reinterpret_cast<const char*>(lParam));
         return 0;
+      case buttonMessage:
+        wantsPress = wParam != 0;
+        return 0;
       case lineMessage: {
         const std::unique_ptr<std::wstring> recording(reinterpret_cast<std::wstring*>(lParam));
         sayRecordedLine(*recording);
@@ -250,6 +263,11 @@ class Body {
         tick();
         return 0;
       case WM_LBUTTONDOWN: {
+        if (onPowerButton(lParam)) {
+          pressing = true;
+          SetCapture(target);
+          return 0;
+        }
         POINT cursor{};
         GetCursorPos(&cursor);
         grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
@@ -268,10 +286,14 @@ class Body {
         if (dragging) {
           writePlace(options.placePath, position);
         }
+        if (pressing && onPowerButton(lParam)) {
+          keeper->press();
+        }
         ReleaseCapture();
         return 0;
       case WM_CAPTURECHANGED:
         dragging = false;
+        pressing = false;
         return 0;
       case WM_RBUTTONUP:
         showMenu();
@@ -301,6 +323,13 @@ class Body {
     return POINT{workArea.right - width - 24, workArea.bottom - height - 4};
   }
 
+  bool onPowerButton(LPARAM clientPoint) const {
+    const float x = static_cast<float>(static_cast<short>(LOWORD(clientPoint))) - buttonPoint.x;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
+    const float reach = powerButtonReach * pixelScale;
+    return wantsPress && keeper && x * x + y * y <= reach * reach;
+  }
+
   bool onAScreen(POINT place) const {
     return MonitorFromPoint(POINT{place.x + width / 2, place.y + height / 2}, MONITOR_DEFAULTTONULL) != nullptr;
   }
@@ -325,7 +354,7 @@ class Body {
     const BOOL chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, window, nullptr);
     DestroyMenu(menu);
     if (chosen == static_cast<BOOL>(loginMenuItem)) {
-      keeper->requestLogin();
+      keeper->press();
     } else if (chosen == static_cast<BOOL>(quitMenuItem)) {
       shutDown();
     }
@@ -359,6 +388,16 @@ class Body {
     }
     if (verb == "link" && rest.empty()) {
       return std::string("ok ") + link->name;
+    }
+    if (verb == "button" && rest.empty()) {
+      return wantsPress ? "ok shown" : "ok hidden";
+    }
+    if (verb == "press" && rest.empty()) {
+      if (!wantsPress || !keeper) {
+        throw std::runtime_error("there is no power button to press");
+      }
+      keeper->press();
+      return "ok";
     }
     if (verb == "mood") {
       restingMood = &requireMood(rest);
@@ -441,8 +480,11 @@ class Body {
       if (!speaking) {
         animator.setMood(*restingMood);
       }
+      animator.setAwake(speaking || std::string_view(link->name) == "ready");
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
+      frame.powerButton = wantsPress;
+      buttonPoint = powerButtonPoint(frame, pixelScale);
       surface.draw(frame, pixelScale);
       if (!options.hidden) {
         surface.present(window, position);
@@ -466,6 +508,9 @@ class Body {
   std::deque<Utterance> queue;
   bool speaking = false;
   bool dragging = false;
+  bool pressing = false;
+  bool wantsPress = false;
+  D2D1_POINT_2F buttonPoint{};
   HWND window = nullptr;
   POINT position{};
   POINT grabOffset{};
@@ -476,10 +521,11 @@ class Body {
 };
 
 void renderStill(const Options& options) {
-  const MoodPose& mood = requireMood(options.renderMood);
+  const MoodPose& mood = options.renderAsleep ? dormantPose() : requireMood(options.renderMood);
   Surface surface(pixels(canvasWidth, options.scale), pixels(canvasHeight, options.scale));
   Frame frame = stillFrame(mood, options.renderSeconds, options.renderLevel);
   frame.link = &requireLink(options.renderLink);
+  frame.powerButton = options.renderButton;
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

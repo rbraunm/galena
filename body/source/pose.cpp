@@ -30,6 +30,10 @@ constexpr std::array<MoodPose, 9> moods = {{
     .mouthCurve = 0.0f, .bobsPerSecond = 0.13f, .bobHeight = 3.0f},
 }};
 
+// How Galena rests with no session to speak for: eye shut, still, breathing slowly. Not a mood a client can ask for.
+constexpr MoodPose dormant = {.name = "dormant", .tiltDegrees = 4.0f, .crouch = 9.0f, .eyeOpen = 0.0f, .eyeSize = 0.95f,
+  .gazeX = 0.0f, .gazeY = 2.0f, .mouthCurve = 0.0f, .bobsPerSecond = 0.1f, .bobHeight = 1.5f};
+
 constexpr std::array<Gesture, 5> gestures = {{{"nod", 0.7f}, {"tilt", 1.1f}, {"hop", 0.5f}, {"tap", 1.0f}, {"shake", 0.8f}}};
 
 // The mouth's light shows the link to the Claude session: there, on its way, gone, or waiting on a login.
@@ -83,6 +87,10 @@ std::string linkNames() {
 
 std::string gestureNames() {
   return joinedNames(gestures);
+}
+
+const MoodPose& dormantPose() {
+  return dormant;
 }
 
 Frame stillFrame(const MoodPose& mood, float seconds, float mouthLevel) {
@@ -144,21 +152,32 @@ void Animator::advanceGlance(float elapsedSeconds) {
   secondsUntilGlance = looksAway ? between(0.8f, 2.2f) : between(3.0f, 8.0f);
 }
 
+void Animator::setAwake(bool nowAwake) {
+  awake = nowAwake;
+}
+
 Frame Animator::advance(float elapsedSeconds, float speechLevel) {
   seconds += elapsedSeconds;
+  const MoodPose& pose = awake ? *mood : dormant;
   const float blend = 1.0f - std::exp(-elapsedSeconds * 9.0f);
-  tiltDegrees = approach(tiltDegrees, mood->tiltDegrees, blend);
-  crouch = approach(crouch, mood->crouch, blend);
-  eyeOpen = approach(eyeOpen, mood->eyeOpen, blend);
-  eyeSize = approach(eyeSize, mood->eyeSize, blend);
-  gazeX = approach(gazeX, mood->gazeX, blend);
-  gazeY = approach(gazeY, mood->gazeY, blend);
-  mouthCurve = approach(mouthCurve, mood->mouthCurve, blend);
-  bobHeight = approach(bobHeight, mood->bobHeight, blend);
+  tiltDegrees = approach(tiltDegrees, pose.tiltDegrees, blend);
+  crouch = approach(crouch, pose.crouch, blend);
+  eyeOpen = approach(eyeOpen, pose.eyeOpen, blend);
+  eyeSize = approach(eyeSize, pose.eyeSize, blend);
+  gazeX = approach(gazeX, pose.gazeX, blend);
+  gazeY = approach(gazeY, pose.gazeY, blend);
+  mouthCurve = approach(mouthCurve, pose.mouthCurve, blend);
+  bobHeight = approach(bobHeight, pose.bobHeight, blend);
   mouthLevel = approach(mouthLevel, speechLevel, 1.0f - std::exp(-elapsedSeconds * 30.0f));
-  bobPhase = std::fmod(bobPhase + elapsedSeconds * 2.0f * pi * mood->bobsPerSecond, 2.0f * pi);
-  advanceBlink(elapsedSeconds);
-  advanceGlance(elapsedSeconds);
+  bobPhase = std::fmod(bobPhase + elapsedSeconds * 2.0f * pi * pose.bobsPerSecond, 2.0f * pi);
+  if (awake) {
+    advanceBlink(elapsedSeconds);
+    advanceGlance(elapsedSeconds);
+  } else {
+    blinkSeconds = -1.0f;
+    glanceTargetX = 0.0f;
+    glanceTargetY = 0.0f;
+  }
   glanceX = approach(glanceX, glanceTargetX, blend);
   glanceY = approach(glanceY, glanceTargetY, blend);
 

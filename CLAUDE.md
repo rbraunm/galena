@@ -10,7 +10,9 @@ these are the rules particular to this repo.
 - A command the body does not know, or an argument outside its vocabulary, is answered with `error`. It never guesses.
 - The body never takes the foreground or the keyboard.
 - The body keeps the Claude session (`session.cpp`) and is the only thing that starts it. The session gets the environment of a fresh sign-in, never the body's own, which may have come from another Claude Code session.
-- Galena does not answer Claude Code's questions for the person. A folder's trust is theirs to give: the first start is shown so they can.
+- Galena does not answer Claude Code's questions for the person. A folder's trust is theirs to give, in a terminal they opened.
+- No window opens by itself. Whatever needs the person at a terminal waits behind the power button until they press it; only `--diagnostic` shows a terminal unasked.
+- With no session Galena is dormant: nothing about it moves or looks around as if someone were there.
 - The light is the session keeper's word alone; no command sets it.
 - The body runs from its installed copy, never from `body\build`: a body running from there locks the file the next build writes. After a build, `restartBody` installs it.
 
@@ -29,7 +31,7 @@ these are the rules particular to this repo.
 
 ## Tests
 - Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own and with its own `--settings`, so they show nothing, play nothing, and leave a running Galena and its session alone. `runningBody.testOptions` gives those options.
-- Claude Code is stood in for by `tests/standInClaude.py`. No test starts the real `claude`, and none opens a terminal: the shown first start is checked by hand.
+- Claude Code is stood in for by `tests/standInClaude.py`. No test starts the real `claude`, and none opens a terminal: what the power button opens is checked by hand.
 - Build the body before running them.
 
 ## Local tuning
