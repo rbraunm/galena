@@ -1,3 +1,93 @@
 # Galena
 
-A desktop character that gives a Claude session a face and a voice.
+Galena is a small character that lives on the Windows desktop and gives a Claude session a face and a voice: a boxy
+screen head on four legs, with one eye and a green line for a mouth. A session says a line with a mood; Galena speaks
+it aloud in its own voice while the body acts it, and the green line moves with the sound.
+
+![Galena's moods](docs/moods.png)
+
+| Piece | Role |
+|---|---|
+| `body/` | `galena.exe`, the body: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, and takes commands on a named pipe |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs, with every line kept on disk) and saying a line (`speech.py`) |
+| `python/galenaMcp` | The `galena` MCP server |
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| `say(text, mood)` | speaks a line (at most 800 characters) in Galena's voice while the body acts the mood; returns at once with the line's length. A line said while another plays waits its turn |
+| `setMood(mood)` | sets the mood the body rests in between lines |
+| `gesture(name)` | plays one short movement |
+| `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
+
+Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. Gestures: nod, tilt, hop, tap, shake.
+
+## Body
+
+Windows 10 or 11, built with Visual Studio 2022 (the C++ desktop workload, which brings CMake). It uses only the
+Windows SDK. From this folder:
+
+```powershell
+$visualStudio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+$cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+& $cmake -S body -B body\build -G "Visual Studio 17 2022" -A x64
+& $cmake --build body\build --config Release
+```
+
+`body\build\Release\galena.exe` starts Galena at the bottom right of the desktop. Drag it to move it; right-click it
+to quit. Clicks pass through the empty space around it, and it never takes the foreground. One body answers on a pipe;
+a second one started on the same pipe says so and exits.
+
+| Option | Does |
+|---|---|
+| `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
+| `--pipe <name>` | the pipe to answer on; `galena` by default |
+| `--silent` | plays silence of each line's length, so the body acts without sound |
+| `--hidden` | shows no window |
+| `--render <file.png> [--mood <mood>] [--level <0-1>] [--seconds <n>]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would |
+
+### Commands
+
+The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers each with one line, `ok` (and a value) or
+`error <reason>`.
+
+| Command | Answer | Does |
+|---|---|---|
+| `vocabulary` | `ok moods=<names> gestures=<names>` | every mood and gesture the body knows, comma separated |
+| `status` | `ok mood=<resting mood> speaking=<0 or 1> queued=<lines waiting>` | |
+| `mood <name>` | `ok` | sets the resting mood |
+| `gesture <name>` | `ok` | plays a movement |
+| `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
+| `stop` | `ok` | cuts off the line and drops the queue |
+| `quit` | `ok` | closes the body |
+
+## Voice
+
+Galena's voice is an ElevenLabs designed voice (`voice.py` holds its ID and the model). The API key is the OpenBao
+secret `services/elevenlabs/api`, field `apiKey`. A mood adds a delivery tag to the text sent, such as `[deadpan]` for
+dry. Each line is kept as a WAV file under `%LOCALAPPDATA%\galena\speech`, named by a hash of the voice, the model and
+the words with their delivery, so a line said before in the same mood plays again without ElevenLabs.
+
+## Setup
+
+With Python 3.14, from this folder (`facetClient`, which reads OpenBao, comes from the `mcps` repository):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -e <mcps checkout>\facet
+.venv\Scripts\python.exe -m pip install -e .
+```
+
+Tests (the network and OpenBao stood in for; the real body, hidden and silent, on pipes of its own):
+
+```powershell
+cd python
+..\.venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"
+```
+
+Registered for Claude Code at user scope:
+
+```powershell
+claude mcp add --scope user galena -- <this folder>\.venv\Scripts\python.exe -m galenaMcp
+```

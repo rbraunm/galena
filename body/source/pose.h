@@ -1,0 +1,80 @@
+#pragma once
+
+#include <random>
+#include <string>
+#include <string_view>
+
+struct MoodPose {
+  const char* name;
+  float tiltDegrees;
+  float crouch;
+  float eyeOpen;
+  float eyeSize;
+  float gazeX;
+  float gazeY;
+  float mouthCurve;
+  float bobsPerSecond;
+  float bobHeight;
+};
+
+struct Gesture {
+  const char* name;
+  float seconds;
+};
+
+struct Frame {
+  float seconds = 0.0f;
+  float tiltDegrees = 0.0f;
+  float headDrop = 0.0f;
+  float hopHeight = 0.0f;
+  float leftFootLift = 0.0f;
+  float rightFootLift = 0.0f;
+  float eyeOpen = 1.0f;
+  float eyeSize = 1.0f;
+  float gazeX = 0.0f;
+  float gazeY = 0.0f;
+  float mouthCurve = 0.0f;
+  float mouthLevel = 0.0f;
+};
+
+const MoodPose* findMood(std::string_view name);
+const Gesture* findGesture(std::string_view name);
+std::string moodNames();
+std::string gestureNames();
+Frame stillFrame(const MoodPose& mood, float seconds, float mouthLevel);
+
+class Animator {
+ public:
+  explicit Animator(const MoodPose& startMood);
+  void setMood(const MoodPose& nextMood);
+  void startGesture(const Gesture& nextGesture);
+  Frame advance(float elapsedSeconds, float speechLevel);
+
+ private:
+  void advanceBlink(float elapsedSeconds);
+  void advanceGlance(float elapsedSeconds);
+  float between(float low, float high);
+
+  const MoodPose* mood;
+  const Gesture* gesture = nullptr;
+  float gestureSeconds = 0.0f;
+  float seconds = 0.0f;
+  float bobPhase = 0.0f;
+  float tiltDegrees;
+  float crouch;
+  float eyeOpen;
+  float eyeSize;
+  float gazeX;
+  float gazeY;
+  float mouthCurve;
+  float bobHeight;
+  float mouthLevel = 0.0f;
+  float secondsUntilBlink = 3.0f;
+  float blinkSeconds = -1.0f;
+  float secondsUntilGlance = 5.0f;
+  float glanceTargetX = 0.0f;
+  float glanceTargetY = 0.0f;
+  float glanceX = 0.0f;
+  float glanceY = 0.0f;
+  std::mt19937 random{std::random_device{}()};
+};

@@ -1,0 +1,25 @@
+# galena
+
+A desktop character that gives a Claude session a face and a voice. The global `~/.claude/CLAUDE.md` standards apply;
+these are the rules particular to this repo.
+
+## Body
+- `body/` is Windows only: C++20, MSVC, warnings are errors. It uses the Windows SDK alone (Direct2D, WIC, waveOut); no third-party libraries.
+- C++ follows the same style as everything else: 2-space indentation, types in PascalCase, everything else drinkingCamelCaseWithABBR. Names the Windows API imposes stay as it requires.
+- The body is the authority on moods and gestures (`pose.cpp`). Nothing else keeps a list to check against; a client asks the body (`vocabulary`). The tool descriptions name them for the model, and a test holds those to the body's answer.
+- A command the body does not know, or an argument outside its vocabulary, is answered with `error`. It never guesses.
+- The body never takes the foreground or the keyboard.
+
+## Python
+- `python/` holds `galenaClient`, `galenaMcp` and `tests`; `pyproject.toml` pins the dependencies; the project has its own `.venv`.
+- stdout is the MCP protocol channel; nothing else prints to it.
+- Expected tool failures raise `ToolError` with the reason.
+- Secrets come from OpenBao, never from tool arguments, environment variables, or the repo.
+
+## Voice
+- Every new line costs ElevenLabs credits, and its text leaves this machine. Tests never reach ElevenLabs; the network is stood in for.
+- A check that can fail before a line is recorded runs before it.
+
+## Tests
+- Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own, so they show nothing, play nothing, and leave a running Galena alone.
+- Build the body before running them.
