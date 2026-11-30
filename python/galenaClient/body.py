@@ -10,13 +10,17 @@ class BodyError(Exception):
   pass
 
 
+class BodyNotRunning(BodyError):
+  pass
+
+
 def connect(pipe):
   deadline = time.monotonic() + busyWaitSeconds
   while True:
     try:
       return open(rf"\\.\pipe\{pipe}", "r+b", buffering=0)
     except FileNotFoundError as error:
-      raise BodyError(f"Galena's body is not running (no pipe named {pipe})") from error
+      raise BodyNotRunning(f"Galena's body is not running (no pipe named {pipe})") from error
     except OSError as error:
       # The body serves one client at a time; open() reports its busy pipe as EINVAL, and it clears within moments.
       if error.errno != errno.EINVAL or time.monotonic() >= deadline:

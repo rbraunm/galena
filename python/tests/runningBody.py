@@ -28,11 +28,12 @@ def writeTone(path, seconds, channels=1):
 
 
 class RunningBody:
-  def __init__(self):
+  def __init__(self, placePath):
     if not os.path.exists(bodyProgram):
       raise RuntimeError(f"build the body first: {bodyProgram} is missing")
     self.pipe = f"galenaTest{uuid.uuid4().hex}"
-    self.process = subprocess.Popen([bodyProgram, "--hidden", "--silent", "--pipe", self.pipe], stderr=subprocess.PIPE)
+    self.process = subprocess.Popen([bodyProgram, "--hidden", "--silent", "--pipe", self.pipe, "--place", placePath],
+      stderr=subprocess.PIPE)
     deadline = time.monotonic() + 10
     while True:
       try:

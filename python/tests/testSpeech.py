@@ -16,7 +16,7 @@ class SayThroughTheBody(unittest.TestCase):
     patcher = mock.patch.object(voice, "readSecret", return_value={"apiKey": "elevenlabs-test-key"})
     patcher.start()
     self.addCleanup(patcher.stop)
-    self.body = RunningBody()
+    self.body = RunningBody(os.path.join(self.folder.name, "place.txt"))
     self.addCleanup(self.body.close)
 
   def say(self, text, mood, *answers):

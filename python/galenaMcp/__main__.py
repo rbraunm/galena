@@ -1,3 +1,5 @@
-from galenaMcp.server import server
+import anyio
 
-server.run()
+from galenaMcp.front import main
+
+anyio.run(main)

@@ -8,6 +8,7 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_executable(galena WIN32
   source/main.cpp
+  source/place.cpp
   source/character.cpp
   source/commandPipe.cpp
   source/pose.cpp

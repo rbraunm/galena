@@ -3,7 +3,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, speech
+from galenaClient import body, deploy, speech
 from galenaClient.voice import Voice, VoiceError, speechFolder
 
 
@@ -12,14 +12,15 @@ server = MCPServer(name="galena", instructions=(
   "for a mouth. These tools are its voice and body. say speaks a line aloud in Galena's own voice while the body acts "
   "the mood; setMood changes how it rests between lines; gesture plays one short movement. The owner hears every line, "
   "so say what is worth hearing: a result, a question, a warning, a short remark, in plain spoken English, a sentence "
-  "or two. The body must be running (galena.exe); a tool says so when it is not. New lines are made by ElevenLabs with "
-  "the key OpenBao holds under services/elevenlabs/api; a line said before in the same mood is replayed from disk."))
+  "or two. The body is a separate program; when a tool says it is not running, restartBody starts it. New lines are "
+  "made by ElevenLabs with the key OpenBao holds under services/elevenlabs/api; a line said before in the same mood "
+  "is replayed from disk."))
 
 
 def attempt(action):
   try:
     return action()
-  except (body.BodyError, VoiceError, SecretStoreError, ValueError, OSError) as error:
+  except (body.BodyError, deploy.DeployError, VoiceError, SecretStoreError, ValueError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -57,3 +58,11 @@ def stopSpeaking() -> str:
     body.sendCommand("stop")
     return body.sendCommand("status")
   return attempt(stop)
+
+
+@server.tool()
+def restartBody() -> str:
+  """Starts the body, or replaces a running one: stops it, installs the body build now on disk, starts it, and returns
+  its status. Use it when the body is not running and after the body has been rebuilt. The body comes back where it
+  was, in its neutral mood, with nothing queued."""
+  return attempt(lambda: deploy.restartBody(deploy.buildPath, deploy.installedPath()))
