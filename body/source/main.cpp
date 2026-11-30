@@ -13,6 +13,7 @@
 #include "character.h"
 #include "commandPipe.h"
 #include "failure.h"
+#include "place.h"
 #include "pose.h"
 #include "speech.h"
 #include "surface.h"
@@ -28,6 +29,7 @@ struct Options {
   bool silent = false;
   bool hidden = false;
   float scale = 0.6f;
+  std::wstring placePath;
   std::wstring renderPath;
   std::string renderMood = "neutral";
   float renderLevel = 0.0f;
@@ -94,6 +96,8 @@ Options parseOptions() {
     const std::wstring value = arguments[++index];
     if (name == L"--pipe") {
       options.pipeName = value;
+    } else if (name == L"--place") {
+      options.placePath = value;
     } else if (name == L"--scale") {
       options.scale = numberOption(name, value, 0.2f, 3.0f);
     } else if (name == L"--render") {
@@ -109,6 +113,9 @@ Options parseOptions() {
     }
   }
   LocalFree(arguments);
+  if (options.placePath.empty()) {
+    options.placePath = defaultPlacePath();
+  }
   return options;
 }
 
@@ -118,6 +125,23 @@ const MoodPose& requireMood(const std::string& name) {
     throw std::runtime_error("unknown mood \"" + name + "\"; known: " + moodNames());
   }
   return *mood;
+}
+
+POINT wholeNumberPair(const std::string& text) {
+  size_t used = 0;
+  size_t usedAfter = 0;
+  long x = 0;
+  long y = 0;
+  try {
+    x = std::stol(text, &used);
+    y = std::stol(text.substr(used), &usedAfter);
+  } catch (const std::exception&) {
+    used = text.size() + 1;
+  }
+  if (used + usedAfter != text.size()) {
+    throw std::runtime_error("move takes two whole numbers, the left and top of the body on the desktop");
+  }
+  return POINT{x, y};
 }
 
 int pixels(float canvasLength, float scale) {
@@ -144,6 +168,11 @@ class Body {
       throw windowsFailure("read the desktop's work area");
     }
     position = POINT{workArea.right - width - 24, workArea.bottom - height - 4};
+    POINT kept{};
+    if (readPlace(options.placePath, kept)
+        && MonitorFromPoint(POINT{kept.x + width / 2, kept.y + height / 2}, MONITOR_DEFAULTTONULL) != nullptr) {
+      position = kept;
+    }
     window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClassName, L"Galena",
       WS_POPUP, position.x, position.y, width, height, nullptr, nullptr, instance, this);
     if (window == nullptr) {
@@ -218,6 +247,9 @@ class Body {
         }
         return 0;
       case WM_LBUTTONUP:
+        if (dragging) {
+          writePlace(options.placePath, position);
+        }
         ReleaseCapture();
         return 0;
       case WM_CAPTURECHANGED:
@@ -285,6 +317,14 @@ class Body {
         startNextUtterance();
       }
       return "ok " + std::to_string(milliseconds);
+    }
+    if (verb == "where" && rest.empty()) {
+      return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
+    }
+    if (verb == "move") {
+      position = wholeNumberPair(rest);
+      writePlace(options.placePath, position);
+      return "ok";
     }
     if (verb == "stop" && rest.empty()) {
       queue.clear();

@@ -20,8 +20,21 @@ it aloud in its own voice while the body acts it, and the green line moves with 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
+| `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was |
+| `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
 
 Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. Gestures: nod, tilt, hop, tap, shake.
+
+## Reloading
+
+Neither half needs Claude Code restarted while it is being worked on.
+
+- **Tools:** Claude Code starts a small front (`galenaMcp/front.py`) that keeps the connection and passes each call to a
+  worker running the tools. `reloadGalena` swaps the worker for one running the code on disk; a worker that fails to
+  start leaves the running one in place.
+- **Body:** Windows will not let a build overwrite a program that is running, so the body runs from a copy,
+  `%LOCALAPPDATA%\Programs\Galena\galena.exe`. `restartBody` stops the body, copies `body\build\Release\galena.exe`
+  over it and starts it again. The body keeps its place on the desktop in `%LOCALAPPDATA%\galena\place.txt`.
 
 ## Body
 
@@ -35,14 +48,15 @@ $cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 & $cmake --build body\build --config Release
 ```
 
-`body\build\Release\galena.exe` starts Galena at the bottom right of the desktop. Drag it to move it; right-click it
-to quit. Clicks pass through the empty space around it, and it never takes the foreground. One body answers on a pipe;
-a second one started on the same pipe says so and exits.
+`galena.exe` starts Galena at the bottom right of the desktop, or where it was last left. Drag it to move it;
+right-click it to quit. Clicks pass through the empty space around it, and it never takes the foreground. One body
+answers on a pipe; a second one started on the same pipe says so and exits.
 
 | Option | Does |
 |---|---|
 | `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
 | `--pipe <name>` | the pipe to answer on; `galena` by default |
+| `--place <file>` | where the body keeps its place on the desktop; `%LOCALAPPDATA%\galena\place.txt` by default. A place off every screen gives way to the bottom right |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
 | `--render <file.png> [--mood <mood>] [--level <0-1>] [--seconds <n>]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would |
@@ -60,6 +74,8 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
 | `stop` | `ok` | cuts off the line and drops the queue |
+| `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
+| `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body |
 
 ## Voice

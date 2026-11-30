@@ -9,11 +9,13 @@ these are the rules particular to this repo.
 - The body is the authority on moods and gestures (`pose.cpp`). Nothing else keeps a list to check against; a client asks the body (`vocabulary`). The tool descriptions name them for the model, and a test holds those to the body's answer.
 - A command the body does not know, or an argument outside its vocabulary, is answered with `error`. It never guesses.
 - The body never takes the foreground or the keyboard.
+- The body runs from its installed copy, never from `body\build`: a body running from there locks the file the next build writes. After a build, `restartBody` installs it.
 
 ## Python
 - `python/` holds `galenaClient`, `galenaMcp` and `tests`; `pyproject.toml` pins the dependencies; the project has its own `.venv`.
 - stdout is the MCP protocol channel; nothing else prints to it.
 - Expected tool failures raise `ToolError` with the reason.
+- `galenaMcp/front.py` keeps Claude Code's connection and stays small, so it rarely changes; tools live in the worker (`server.py`) and reach a running session through `reloadGalena`. A change to the front itself needs the server reconnected.
 - Secrets come from OpenBao, never from tool arguments, environment variables, or the repo.
 
 ## Voice

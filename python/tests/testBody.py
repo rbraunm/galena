@@ -15,7 +15,8 @@ class BodyCommands(unittest.TestCase):
   def setUp(self):
     self.folder = tempfile.TemporaryDirectory()
     self.addCleanup(self.folder.cleanup)
-    self.body = RunningBody()
+    self.placePath = os.path.join(self.folder.name, "place.txt")
+    self.body = RunningBody(self.placePath)
     self.addCleanup(self.body.close)
 
   def tone(self, name, seconds, channels=1):
@@ -83,8 +84,42 @@ class BodyCommands(unittest.TestCase):
     self.assertEqual(self.refusal("say grumpy " + self.tone("line.wav", 0.6)), 'unknown mood "grumpy"; known: ' + ",".join(moods))
     self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
 
+  def testMoveIsKeptForTheNextBody(self):
+    self.assertEqual(self.body.send("move 120 80"), "")
+    self.assertEqual(self.body.send("where"), "120 80")
+    with open(self.placePath, encoding="utf-8") as place:
+      self.assertEqual(place.read().split(), ["120", "80"])
+    self.assertEqual(self.body.close(), 0)
+    successor = RunningBody(self.placePath)
+    self.addCleanup(successor.close)
+    self.assertEqual(successor.send("where"), "120 80")
+
+  def testAPlaceOffEveryScreenGivesWayToTheStartingCorner(self):
+    startingCorner = self.body.send("where")
+    self.assertEqual(self.body.close(), 0)
+    with open(self.placePath, "w", encoding="utf-8") as place:
+      place.write("-90000 -90000")
+    successor = RunningBody(self.placePath)
+    self.addCleanup(successor.close)
+    self.assertEqual(successor.send("where"), startingCorner)
+
+  def testAPlaceFileThatIsNotTwoNumbersStopsTheBody(self):
+    self.assertEqual(self.body.close(), 0)
+    with open(self.placePath, "w", encoding="utf-8") as place:
+      place.write("over there")
+    refused = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe, "--place", self.placePath],
+      capture_output=True, timeout=20)
+    self.assertEqual(refused.returncode, 1)
+    self.assertEqual(refused.stderr.decode().strip(), "galena: the place file does not hold two whole numbers")
+
+  def testMoveWithoutTwoWholeNumbersIsRefused(self):
+    for words in ("move 12", "move 12 x", "move 1 2 3", "move"):
+      self.assertEqual(self.refusal(words), "move takes two whole numbers, the left and top of the body on the desktop")
+    self.assertFalse(os.path.exists(self.placePath))
+
   def testASecondBodyOnTheSamePipeExits(self):
-    second = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe], capture_output=True, timeout=20)
+    second = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe, "--place", self.placePath],
+      capture_output=True, timeout=20)
     self.assertEqual(second.returncode, 1)
     self.assertEqual(second.stderr.decode().strip(), "galena: another Galena body already answers on this pipe")
     self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
