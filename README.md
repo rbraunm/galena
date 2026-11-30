@@ -86,8 +86,15 @@ cd python
 ..\.venv\Scripts\python.exe -m unittest discover -s tests -p "test*.py"
 ```
 
-Registered for Claude Code at user scope:
+Registered for Claude Code for this folder alone (local scope), so one session, started here, holds the voice and
+other sessions message it. From this folder:
 
 ```powershell
-claude mcp add --scope user galena -- <this folder>\.venv\Scripts\python.exe -m galenaMcp
+claude mcp add --scope local galena -- "$PWD\.venv\Scripts\python.exe" -m galenaMcp
 ```
+
+## Local tuning
+
+`CLAUDE.local.md`, `.claude/settings.local.json` and `local/` are ignored by git. They are where a machine keeps its
+own tuning for the session that speaks as Galena: the persona, when it speaks, and the context it needs. A clone
+starts without them.
