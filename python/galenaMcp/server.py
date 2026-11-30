@@ -1,4 +1,6 @@
 """The galena MCP server: a Claude session speaks and acts through Galena's desktop body."""
+import datetime
+
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -17,7 +19,7 @@ server = MCPServer(name="galena", instructions=(
   "mood each was made from. say makes a new line with ElevenLabs, which costs credits and sends its text off this "
   "machine; the line is said once and not kept. A saved phrase followed by a new line is a good way to answer at once "
   "and then say the particular thing. savePhrase adds a short phrase that will be wanted again; long or one-off lines "
-  "are never saved. setMood changes how the body rests between lines; gesture plays one short movement. The body is a "
+  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. The body is a "
   "separate program; when a tool says it is not running, restartBody starts it. The ElevenLabs key is the one OpenBao "
   "holds under services/elevenlabs/api."))
 
@@ -49,6 +51,14 @@ def sayPhrase(name: str) -> dict:
   """Speaks a saved phrase, in the mood it was saved with, without ElevenLabs; returns its length in seconds, its words
   and its mood. name is one of listPhrases."""
   return attempt(lambda: speech.sayPhrase(name, PhraseBank(phrasesFolder())))
+
+
+@server.tool()
+def greet() -> dict:
+  """Greets the owner with the saved phrase for this machine's time of day: goodMorning before noon, goodAfternoon until
+  six in the evening, goodEvening after. Every greeting goes through here, so it is always one of those three, in the
+  words they were saved with."""
+  return attempt(lambda: speech.greet(PhraseBank(phrasesFolder()), datetime.datetime.now().hour))
 
 
 @server.tool()

@@ -42,6 +42,17 @@ def sayPhrase(name, bank, pipe=body.pipeName):
   return {"seconds": milliseconds / 1000, "text": phrase["text"], "mood": phrase["mood"]}
 
 
+def greetingName(hour):
+  """The saved phrase that greets at an hour of the day."""
+  if hour < 12:
+    return "goodMorning"
+  return "goodAfternoon" if hour < 18 else "goodEvening"
+
+
+def greet(bank, hour, pipe=body.pipeName):
+  return sayPhrase(greetingName(hour), bank, pipe)
+
+
 def savePhrase(name, text, mood, bank, voice, pipe=body.pipeName):
   requireMood(mood, pipe)
   return bank.save(name, text, mood, voice)

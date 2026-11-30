@@ -87,6 +87,23 @@ class SpeakingThroughTheBody(unittest.TestCase):
     self.assertEqual(self.body.send("status"), "mood=neutral speaking=1 queued=0")
     self.assertEqual(len(self.transport.requests), 1)
 
+  def testTheGreetingFollowsTheHourOfTheDay(self):
+    self.assertEqual([speech.greetingName(hour) for hour in (0, 11, 12, 17, 18, 23)],
+      ["goodMorning", "goodMorning", "goodAfternoon", "goodAfternoon", "goodEvening", "goodEvening"])
+
+  def testGreetSaysTheSavedGreetingForTheHourInItsOwnWords(self):
+    self.savePhrase("goodEvening", "Good evening.", "neutral", (200, toneSamples(0.3)))
+    self.assertEqual(speech.greet(self.bank, 21, self.body.pipe), {"seconds": 0.3, "text": "Good evening.", "mood": "neutral"})
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=1 queued=0")
+    self.assertEqual(len(self.transport.requests), 1)
+
+  def testGreetWithNoGreetingSavedForTheHourIsRefused(self):
+    self.savePhrase("goodEvening", "Good evening.", "neutral", (200, toneSamples(0.3)))
+    with self.assertRaises(phrases.PhraseError) as raised:
+      speech.greet(self.bank, 9, self.body.pipe)
+    self.assertEqual(str(raised.exception), 'no phrase is saved as "goodMorning"; saved: goodEvening')
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
   def testAPhraseThatWasNeverSavedIsRefused(self):
     with self.assertRaises(phrases.PhraseError) as raised:
       speech.sayPhrase("onIt", self.bank, self.body.pipe)
