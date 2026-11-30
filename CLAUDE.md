@@ -24,6 +24,8 @@ these are the rules particular to this repo.
 ## Voice
 - Every new line costs ElevenLabs credits, and its text leaves this machine. Tests never reach ElevenLabs; the network is stood in for.
 - A check that can fail before a line is recorded runs before it.
+- Nothing is kept by accident. A new line is said once and its recording removed; only `savePhrase` adds to the phrase bank, and only short phrases. There is no cache keyed on what was said.
+- Which phrases a machine has saved is its own tuning. The repo ships none.
 
 ## Tests
 - Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own and with its own `--settings`, so they show nothing, play nothing, and leave a running Galena and its session alone. `runningBody.testOptions` gives those options.

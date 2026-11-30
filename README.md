@@ -11,14 +11,18 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs, with every line kept on disk), saying a line (`speech.py`), and installing a build (`deploy.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), and installing a build (`deploy.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
 
 | Tool | Does |
 |---|---|
-| `say(text, mood)` | speaks a line (at most 800 characters) in Galena's voice while the body acts the mood; returns at once with the line's length. A line said while another plays waits its turn |
+| `say(text, mood)` | makes a new line (at most 800 characters) with ElevenLabs and speaks it while the body acts the mood; returns at once with the line's length. The recording is not kept. A line said while another plays waits its turn |
+| `sayPhrase(name)` | speaks a saved phrase in the mood it was saved with, without ElevenLabs |
+| `listPhrases()` | every saved phrase, with the words and mood it was made from |
+| `savePhrase(name, text, mood)` | makes a short phrase or sound (at most 60 characters) and saves it under a name, replacing one already there |
+| `forgetPhrase(name)` | removes a saved phrase and its recording |
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
@@ -135,8 +139,19 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 
 Galena's voice is an ElevenLabs designed voice (`voice.py` holds its ID and the model). The API key is the OpenBao
 secret `services/elevenlabs/api`, field `apiKey`. A mood adds a delivery tag to the text sent, such as `[deadpan]` for
-dry. Each line is kept as a WAV file under `%LOCALAPPDATA%\galena\speech`, named by a hash of the voice, the model and
-the words with their delivery, so a line said before in the same mood plays again without ElevenLabs.
+dry.
+
+Speaking is a choice between two ways, made each time:
+
+- **A new line** (`say`) is made by ElevenLabs, said once and not kept: the recording is removed as soon as the body
+  holds the sound. Explanations and anything particular to the moment go this way.
+- **A saved phrase** (`sayPhrase`) plays from the phrase bank at no cost: short acknowledgments, greetings and
+  reactions that are wanted again and again, and that a new line can follow.
+
+The phrase bank is `%LOCALAPPDATA%\galena\phrases`: one WAV file per phrase, and `phrases.json` holding each phrase's
+name with the words and mood it was made from. Only `savePhrase` adds to it, and a phrase is at most 60 characters, so
+the bank stays a set of short building blocks. Saving under a used name makes the phrase again, which is how a poor
+take is replaced.
 
 ## Setup
 
