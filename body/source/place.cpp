@@ -1,16 +1,15 @@
 #include "place.h"
 
-#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 
-std::wstring defaultPlacePath() {
+std::filesystem::path localFolder() {
   wchar_t folder[MAX_PATH];
   const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", folder, MAX_PATH);
   if (length == 0 || length >= MAX_PATH) {
-    throw std::runtime_error("LOCALAPPDATA is not set, so there is nowhere to keep the body's place");
+    throw std::runtime_error("LOCALAPPDATA is not set, so there is nowhere to keep Galena's files");
   }
-  return (std::filesystem::path(folder) / L"galena" / L"place.txt").wstring();
+  return std::filesystem::path(folder) / L"galena";
 }
 
 bool readPlace(const std::wstring& path, POINT& place) {

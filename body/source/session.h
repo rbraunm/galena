@@ -1,0 +1,84 @@
+#pragma once
+
+#include <atomic>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <thread>
+
+#include <windows.h>
+
+#include "journal.h"
+
+// Posted to the body's window by the session keeper. linkMessage carries the link's name as a const char* in lParam;
+// lineMessage carries a recording's path as a std::wstring* the receiver deletes.
+inline constexpr UINT linkMessage = WM_APP + 2;
+inline constexpr UINT lineMessage = WM_APP + 3;
+
+struct SessionSettings {
+  std::filesystem::path home;
+  std::filesystem::path claude;
+  std::filesystem::path projects;
+  std::filesystem::path state;
+  std::wstring name = L"Galena";
+  int maximumStarts = 5;
+  int startWindowMinutes = 10;
+  int maximumMismatches = 3;
+  int stableRunSeconds = 120;
+  int restartDelaySeconds = 10;
+  int failedStartDelaySeconds = 60;
+  int registrationWaitSeconds = 90;
+  int loginCheckSeconds = 15;
+};
+
+std::optional<SessionSettings> readSessionSettings(const std::filesystem::path& path);
+
+class SessionKeeper {
+ public:
+  SessionKeeper(SessionSettings chosen, bool showServer, HWND bodyWindow, Journal& sessionJournal);
+  ~SessionKeeper();
+  SessionKeeper(const SessionKeeper&) = delete;
+  SessionKeeper& operator=(const SessionKeeper&) = delete;
+
+  void requestLogin();
+  void stop(bool withServer);
+
+ private:
+  enum class Login { in, out, unknown };
+
+  void run();
+  void keep();
+  bool startServer();
+  void releaseServer();
+  Login claudeLogin();
+  std::string pointerEnvironment(const std::filesystem::path& pointer);
+  std::string pinnedEnvironment();
+  void restorePointer(const std::string& pinned, const std::string& reason);
+  void preparePointer(const std::string& pinned);
+  std::filesystem::file_time_type pointerWriteTime();
+  std::string waitRegistration(std::filesystem::file_time_type writtenAfter, bool forever);
+  std::string serverErrorTail();
+  bool adoptServer();
+  void recordServer();
+  bool waitStop(DWORD milliseconds);
+  void show(const char* link);
+  void say(const wchar_t* recording);
+  void note(const char* level, const std::string& message);
+
+  SessionSettings settings;
+  bool diagnostic;
+  HWND window;
+  Journal& journal;
+  std::filesystem::path pointerPath;
+  std::filesystem::path pointerBackup;
+  std::filesystem::path pinPath;
+  std::filesystem::path recordPath;
+  std::filesystem::path errorLog;
+  HANDLE stopEvent;
+  HANDLE loginEvent;
+  HANDLE server = nullptr;
+  DWORD serverID = 0;
+  std::atomic<bool> stopsServer{false};
+  int mismatches = 0;
+  std::thread thread;
+};

@@ -9,6 +9,9 @@ these are the rules particular to this repo.
 - The body is the authority on moods and gestures (`pose.cpp`). Nothing else keeps a list to check against; a client asks the body (`vocabulary`). The tool descriptions name them for the model, and a test holds those to the body's answer.
 - A command the body does not know, or an argument outside its vocabulary, is answered with `error`. It never guesses.
 - The body never takes the foreground or the keyboard.
+- The body keeps the Claude session (`session.cpp`) and is the only thing that starts it. The session gets the environment of a fresh sign-in, never the body's own, which may have come from another Claude Code session.
+- Galena does not answer Claude Code's questions for the person. A folder's trust is theirs to give: the first start is shown so they can.
+- The light is the session keeper's word alone; no command sets it.
 - The body runs from its installed copy, never from `body\build`: a body running from there locks the file the next build writes. After a build, `restartBody` installs it.
 
 ## Python
@@ -23,7 +26,8 @@ these are the rules particular to this repo.
 - A check that can fail before a line is recorded runs before it.
 
 ## Tests
-- Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own, so they show nothing, play nothing, and leave a running Galena alone.
+- Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own and with its own `--settings`, so they show nothing, play nothing, and leave a running Galena and its session alone. `runningBody.testOptions` gives those options.
+- Claude Code is stood in for by `tests/standInClaude.py`. No test starts the real `claude`, and none opens a terminal: the shown first start is checked by hand.
 - Build the body before running them.
 
 ## Local tuning

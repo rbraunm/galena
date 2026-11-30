@@ -1,5 +1,5 @@
-"""Installs the body's build and restarts the body. The body runs from an installed copy, because Windows will not let
-a build overwrite a program that is running."""
+"""Installs the body's build and restarts the body. The body runs from an installed copy, because Windows will
+not let a build overwrite a program that is running."""
 import os
 import shutil
 import subprocess
@@ -48,22 +48,23 @@ def stopBody(pipe=body.pipeName):
     time.sleep(0.05)
 
 
-def restartBody(build, installed, pipe=body.pipeName, options=()):
-  """Stops the body if one runs, copies the build over the installed copy, starts it, and returns its status."""
+def install(build, installed):
   if not os.path.exists(build):
     raise DeployError(f"there is no body build at {build}; build the body first")
-  stopBody(pipe)
   os.makedirs(os.path.dirname(installed), exist_ok=True)
   deadline = time.monotonic() + waitSeconds
   while True:
     try:
       shutil.copyfile(build, installed)
-      break
+      return
     except PermissionError as error:
       # Windows keeps a program's file locked for a moment after its process has gone.
       if time.monotonic() >= deadline:
         raise DeployError(f"{installed} cannot be replaced; another body may be running from it: {error}") from error
       time.sleep(0.1)
+
+
+def launch(installed, pipe, options):
   process = subprocess.Popen([installed, "--pipe", pipe, *options], close_fds=True,
     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
   deadline = time.monotonic() + waitSeconds
@@ -80,3 +81,13 @@ def restartBody(build, installed, pipe=body.pipeName, options=()):
         process.wait()
         raise DeployError(f"the new body did not answer on pipe {pipe} within {waitSeconds} seconds") from error
       time.sleep(0.05)
+
+
+def restartBody(build, installed, pipe=body.pipeName, options=()):
+  """Stops the body if one runs, copies the build over the installed copy, starts it, and returns its status."""
+  if not os.path.exists(build):
+    raise DeployError(f"there is no body build at {build}; build the body first")
+  stopBody(pipe)
+  install(build, installed)
+  return launch(installed, pipe, options)
+

@@ -27,13 +27,19 @@ def writeTone(path, seconds, channels=1):
   return path
 
 
+def testOptions(placePath, settingsPath=None):
+  """A test body keeps no session unless it is given settings; without the option it would read the installed ones."""
+  return ["--hidden", "--silent", "--place", placePath, "--settings", settingsPath or placePath + ".noSettings"]
+
+
 class RunningBody:
-  def __init__(self, placePath):
+  def __init__(self, placePath, settingsPath=None, pipe=None, closeCommand="quit"):
     if not os.path.exists(bodyProgram):
       raise RuntimeError(f"build the body first: {bodyProgram} is missing")
-    self.pipe = f"galenaTest{uuid.uuid4().hex}"
-    self.process = subprocess.Popen([bodyProgram, "--hidden", "--silent", "--pipe", self.pipe, "--place", placePath],
-      stderr=subprocess.PIPE)
+    self.pipe = pipe or f"galenaTest{uuid.uuid4().hex}"
+    self.closeCommand = closeCommand
+    self.process = subprocess.Popen([bodyProgram, "--pipe", self.pipe, *testOptions(placePath, settingsPath)],
+      stderr=subprocess.PIPE, env={**os.environ, "GALENA_TEST_MARKER": "from the body"})
     deadline = time.monotonic() + 10
     while True:
       try:
@@ -49,18 +55,21 @@ class RunningBody:
   def send(self, line):
     return body.sendCommand(line, self.pipe)
 
-  def statusWithin(self, seconds, wanted):
-    """The first status that equals wanted, or the last one seen when the time runs out."""
+  def within(self, seconds, command, wanted):
+    """The first answer to command that equals wanted, or the last one seen when the time runs out."""
     deadline = time.monotonic() + seconds
     while True:
-      status = self.send("status")
-      if status == wanted or time.monotonic() > deadline:
-        return status
+      answer = self.send(command)
+      if answer == wanted or time.monotonic() > deadline:
+        return answer
       time.sleep(0.05)
+
+  def statusWithin(self, seconds, wanted):
+    return self.within(seconds, "status", wanted)
 
   def close(self):
     if self.process.poll() is None:
-      self.send("quit")
-    code = self.process.wait(10)
+      self.send(self.closeCommand)
+    code = self.process.wait(20)
     self.process.stderr.close()
     return code

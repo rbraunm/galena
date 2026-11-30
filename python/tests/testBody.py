@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from galenaClient import body
-from runningBody import RunningBody, bodyProgram, writeTone
+from runningBody import RunningBody, bodyProgram, testOptions, writeTone
 
 moods = ["neutral", "pleased", "amused", "dry", "curious", "worried", "sorry", "excited", "sleepy"]
 gestures = ["nod", "tilt", "hop", "tap", "shake"]
@@ -107,7 +107,7 @@ class BodyCommands(unittest.TestCase):
     self.assertEqual(self.body.close(), 0)
     with open(self.placePath, "w", encoding="utf-8") as place:
       place.write("over there")
-    refused = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe, "--place", self.placePath],
+    refused = subprocess.run([bodyProgram, "--pipe", self.body.pipe, *testOptions(self.placePath)],
       capture_output=True, timeout=20)
     self.assertEqual(refused.returncode, 1)
     self.assertEqual(refused.stderr.decode().strip(), "galena: the place file does not hold two whole numbers")
@@ -118,7 +118,7 @@ class BodyCommands(unittest.TestCase):
     self.assertFalse(os.path.exists(self.placePath))
 
   def testASecondBodyOnTheSamePipeExits(self):
-    second = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe, "--place", self.placePath],
+    second = subprocess.run([bodyProgram, "--pipe", self.body.pipe, *testOptions(self.placePath)],
       capture_output=True, timeout=20)
     self.assertEqual(second.returncode, 1)
     self.assertEqual(second.stderr.decode().strip(), "galena: another Galena body already answers on this pipe")
