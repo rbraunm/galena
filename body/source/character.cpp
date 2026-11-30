@@ -17,6 +17,13 @@ const D2D1_COLOR_F shellColor = D2D1::ColorF(0xf1ecdf);
 const D2D1_COLOR_F shadeColor = D2D1::ColorF(0xd8d0bd);
 const D2D1_COLOR_F shadowColor = D2D1::ColorF(0x000000);
 constexpr float faceLeft = 46.0f;
+constexpr float eyeX = 285.0f;
+constexpr float eyeY = 213.0f;
+
+D2D1::Matrix3x2F headTransform(const Frame& frame) {
+  return D2D1::Matrix3x2F::Rotation(frame.tiltDegrees, D2D1::Point2F(200.0f, 262.0f))
+    * D2D1::Matrix3x2F::Translation(0.0f, frame.headDrop);
+}
 
 struct Leg {
   float hipX;
@@ -37,6 +44,11 @@ class Painter {
   void ellipse(D2D1_POINT_2F center, float radiusX, float radiusY, const D2D1_COLOR_F& color, float opacity = 1.0f) {
     useColor(color, opacity);
     target->FillEllipse(D2D1::Ellipse(center, radiusX, radiusY), brush.Get());
+  }
+
+  void ring(D2D1_POINT_2F center, float radius, const D2D1_COLOR_F& color, float width) {
+    useColor(color, 1.0f);
+    target->DrawEllipse(D2D1::Ellipse(center, radius, radius), brush.Get(), width);
   }
 
   void rectangle(float left, float top, float right, float bottom, const D2D1_COLOR_F& color) {
@@ -135,8 +147,25 @@ void drawMouth(Painter& painter, const Frame& frame) {
   painter.line(lip, outlineColor, 5.0f);
 }
 
+// The eye's place holds a power button while Galena waits to be pressed: a dark-rimmed disc with the power sign, in a
+// slow halo of the link's colour.
+void drawPowerButton(Painter& painter, const Frame& frame) {
+  const D2D1_POINT_2F center = D2D1::Point2F(eyeX, eyeY);
+  const float pulse = 0.55f + 0.45f * std::sin(frame.seconds * 3.0f);
+  painter.ellipse(center, 27.0f, 27.0f, D2D1::ColorF(frame.link->lightColor), 0.4f * pulse);
+  painter.ellipse(center, 20.0f, 20.0f, outlineColor);
+  painter.ellipse(center, 15.5f, 15.5f, shellColor);
+  painter.ring(center, 8.0f, outlineColor, 3.5f);
+  painter.line({D2D1::Point2F(eyeX, eyeY - 10.0f), D2D1::Point2F(eyeX, eyeY - 5.0f)}, shellColor, 8.5f);
+  painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
+}
+
 void drawEye(Painter& painter, const Frame& frame) {
-  const D2D1_POINT_2F eye = D2D1::Point2F(285.0f + frame.gazeX, 213.0f + frame.gazeY);
+  if (frame.powerButton) {
+    drawPowerButton(painter, frame);
+    return;
+  }
+  const D2D1_POINT_2F eye = D2D1::Point2F(eyeX + frame.gazeX, eyeY + frame.gazeY);
   const float radius = 13.0f * frame.eyeSize;
   if (frame.eyeOpen < 0.08f) {
     painter.line({D2D1::Point2F(eye.x - radius, eye.y), D2D1::Point2F(eye.x + radius, eye.y)}, outlineColor, 5.0f);
@@ -153,12 +182,16 @@ void drawEye(Painter& painter, const Frame& frame) {
 
 }
 
+D2D1_POINT_2F powerButtonPoint(const Frame& frame, float scale) {
+  const auto place = headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
+  return place.TransformPoint(D2D1::Point2F(eyeX, eyeY));
+}
+
 void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Frame& frame, float scale) {
   Painter painter(factory, target);
   const auto ground = D2D1::Matrix3x2F::Scale(scale, scale);
   const auto world = D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * ground;
-  const auto head = D2D1::Matrix3x2F::Rotation(frame.tiltDegrees, D2D1::Point2F(200.0f, 262.0f))
-    * D2D1::Matrix3x2F::Translation(0.0f, frame.headDrop);
+  const auto head = headTransform(frame);
 
   target->SetTransform(ground);
   const float shadowSize = 1.0f - frame.hopHeight / 110.0f;

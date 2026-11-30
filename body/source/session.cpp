@@ -168,7 +168,7 @@ std::optional<SessionSettings> readSessionSettings(const std::filesystem::path& 
 
 SessionKeeper::SessionKeeper(SessionSettings chosen, bool showServer, HWND bodyWindow, Journal& sessionJournal)
   : settings(std::move(chosen)), diagnostic(showServer), window(bodyWindow), journal(sessionJournal),
-    stopEvent(CreateEventW(nullptr, TRUE, FALSE, nullptr)), loginEvent(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+    stopEvent(CreateEventW(nullptr, TRUE, FALSE, nullptr)), pressEvent(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
   std::wstring folderName = settings.home.wstring();
   while (!folderName.empty() && (folderName.back() == L'\\' || folderName.back() == L'/')) {
     folderName.pop_back();
@@ -192,11 +192,11 @@ SessionKeeper::SessionKeeper(SessionSettings chosen, bool showServer, HWND bodyW
 SessionKeeper::~SessionKeeper() {
   stop(false);
   CloseHandle(stopEvent);
-  CloseHandle(loginEvent);
+  CloseHandle(pressEvent);
 }
 
-void SessionKeeper::requestLogin() {
-  SetEvent(loginEvent);
+void SessionKeeper::press() {
+  SetEvent(pressEvent);
 }
 
 void SessionKeeper::stop(bool withServer) {
@@ -222,6 +222,19 @@ void SessionKeeper::say(const wchar_t* recording) {
   }
 }
 
+void SessionKeeper::askForPress(bool asking) {
+  PostMessageW(window, buttonMessage, asking ? 1 : 0, 0);
+}
+
+// Shows the power button until it is pressed. False when the keeper is being stopped instead.
+bool SessionKeeper::waitForPress() {
+  askForPress(true);
+  const HANDLE waits[] = {stopEvent, pressEvent};
+  const bool pressed = WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0 + 1;
+  askForPress(false);
+  return pressed;
+}
+
 bool SessionKeeper::waitStop(DWORD milliseconds) {
   return WaitForSingleObject(stopEvent, milliseconds) == WAIT_OBJECT_0;
 }
@@ -229,10 +242,6 @@ bool SessionKeeper::waitStop(DWORD milliseconds) {
 void SessionKeeper::run() {
   try {
     keep();
-  } catch (const GaveUp& reason) {
-    note("ERROR", std::string(reason.what()) + " The session keeper has stopped; fix the cause, then restart Galena.");
-    show("down");
-    say(L"gaveUp.wav");
   } catch (const std::exception& error) {
     note("ERROR", std::string("the session keeper failed and has stopped: ") + error.what());
     show("down");
@@ -240,14 +249,22 @@ void SessionKeeper::run() {
   releaseServer();
 }
 
+void SessionKeeper::dropServer() {
+  terminateTree(serverID);
+  CloseHandle(server);
+  server = nullptr;
+  removeFile(recordPath);
+}
+
 void SessionKeeper::releaseServer() {
   if (server == nullptr) {
     return;
   }
   if (stopsServer) {
-    terminateTree(serverID);
-    removeFile(recordPath);
-    note("INFO", "stopped the server (pid " + std::to_string(serverID) + ")");
+    const DWORD stopped = serverID;
+    dropServer();
+    note("INFO", "stopped the server (pid " + std::to_string(stopped) + ")");
+    return;
   }
   CloseHandle(server);
   server = nullptr;
@@ -257,6 +274,8 @@ void SessionKeeper::keep() {
   std::deque<Clock::time_point> starts;
   Clock::time_point serverSince = Clock::now();
   Login lastLogin = Login::in;
+  bool shownNext = false;
+  ResetEvent(pressEvent);
   if (adoptServer()) {
     note("INFO", "picked up the running server (pid " + std::to_string(serverID) + ")");
     show("ready");
@@ -270,11 +289,12 @@ void SessionKeeper::keep() {
       if (login == Login::out) {
         show("login");
         if (lastLogin != Login::out) {
-          note("WARN", "Claude Code is signed out; waiting for a sign-in");
+          note("WARN", "Claude Code is signed out; the power button opens the sign-in");
           say(L"login.wav");
         }
         lastLogin = login;
-        const HANDLE waits[] = {stopEvent, loginEvent};
+        askForPress(true);
+        const HANDLE waits[] = {stopEvent, pressEvent};
         const DWORD woke = WaitForMultipleObjects(2, waits, FALSE, static_cast<DWORD>(settings.loginCheckSeconds) * 1000);
         if (woke == WAIT_OBJECT_0) {
           return;
@@ -285,30 +305,56 @@ void SessionKeeper::keep() {
         }
         continue;
       }
+      askForPress(false);
+      lastLogin = login;
       if (login == Login::unknown) {
         show("down");
-        lastLogin = login;
         if (waitStop(static_cast<DWORD>(settings.loginCheckSeconds) * 1000)) {
           return;
         }
         continue;
       }
-      lastLogin = login;
 
-      const Clock::time_point now = Clock::now();
-      starts.push_back(now);
-      while (now - starts.front() > std::chrono::minutes(settings.startWindowMinutes)) {
-        starts.pop_front();
-      }
-      if (starts.size() > static_cast<size_t>(settings.maximumStarts)) {
-        throw GaveUp("Claude Code Remote Control exited " + std::to_string(starts.size() - 1) + " times in "
-          + std::to_string(settings.startWindowMinutes) + " minutes." + serverErrorTail());
-      }
-      serverSince = now;
-      if (!startServer()) {
-        if (waitStop(static_cast<DWORD>(settings.failedStartDelaySeconds) * 1000)) {
+      try {
+        const Clock::time_point now = Clock::now();
+        starts.push_back(now);
+        while (now - starts.front() > std::chrono::minutes(settings.startWindowMinutes)) {
+          starts.pop_front();
+        }
+        if (starts.size() > static_cast<size_t>(settings.maximumStarts)) {
+          throw GaveUp("Claude Code Remote Control exited " + std::to_string(starts.size() - 1) + " times in "
+            + std::to_string(settings.startWindowMinutes) + " minutes." + serverErrorTail());
+        }
+        serverSince = now;
+        const Start started = startServer(shownNext);
+        shownNext = false;
+        if (started == Start::needsTerminal) {
+          // Finding out that a terminal is needed is not a failure of the server, so it does not count towards giving up.
+          starts.pop_back();
+          show("down");
+          if (!waitForPress()) {
+            return;
+          }
+          shownNext = true;
+          continue;
+        }
+        if (started == Start::wrongEnvironment) {
+          show("down");
+          if (waitStop(static_cast<DWORD>(settings.failedStartDelaySeconds) * 1000)) {
+            return;
+          }
+          continue;
+        }
+      } catch (const GaveUp& reason) {
+        note("ERROR", std::string(reason.what()) + " Galena has stopped trying; its power button tries again.");
+        show("down");
+        say(L"gaveUp.wav");
+        if (!waitForPress()) {
           return;
         }
+        note("INFO", "trying again at the press of the power button");
+        starts.clear();
+        mismatches = 0;
         continue;
       }
     }
@@ -335,14 +381,14 @@ void SessionKeeper::keep() {
   }
 }
 
-// Returns false when the server joined the wrong environment and was stopped, to be tried again after a wait.
-bool SessionKeeper::startServer() {
+// Starts the server hidden, or in a terminal when the person pressed for one or every start is to be shown. No window
+// ever opens by itself: a first start that cannot register hidden reports that it needs a terminal.
+SessionKeeper::Start SessionKeeper::startServer(bool inTerminal) {
   show("starting");
   const std::string pinned = pinnedEnvironment();
   preparePointer(pinned);
   const std::filesystem::file_time_type writtenAfter = pointerWriteTime();
-  // The first start is shown, so Claude Code's own first questions, such as whether to trust the folder, can be answered.
-  const bool visible = diagnostic || pinned.empty();
+  const bool visible = diagnostic || inTerminal;
   const std::wstring serverCommand = quotedArgument(settings.claude.wstring()) + L" remote-control --name "
     + quotedArgument(settings.name) + L" --capacity 1";
   // Hidden, the server's complaints go to a file. Shown, a server that fails waits for a key, so what it said can be
@@ -358,10 +404,22 @@ bool SessionKeeper::startServer() {
   note("INFO", "started the server (pid " + std::to_string(serverID) + ") in " + shown(settings.home)
     + (visible ? ", shown in a terminal" : ""));
 
-  const std::string registered = waitRegistration(writtenAfter, pinned.empty());
+  // Shown with nothing pinned, the wait has no end: the server may be waiting on the person's answer.
+  const std::string registered = waitRegistration(writtenAfter, visible && pinned.empty());
   const bool running = WaitForSingleObject(server, 0) != WAIT_OBJECT_0;
+  if (waitStop(0)) {
+    return Start::running;
+  }
+  if (registered.empty() && pinned.empty()) {
+    const std::string how = running ? "did not register an environment within " + std::to_string(settings.registrationWaitSeconds) + " s"
+      : "ended without registering an environment";
+    dropServer();
+    note("WARN", std::string("the first start, ") + (visible ? "shown in a terminal, " : "hidden, ") + how + "." + serverErrorTail()
+      + " Claude Code may need to ask something in a terminal: the power button opens one");
+    return Start::needsTerminal;
+  }
   if (registered.empty()) {
-    if (running && !waitStop(0)) {
+    if (running) {
       note("WARN", "the server did not rewrite " + shown(pointerPath) + " within " + std::to_string(settings.registrationWaitSeconds)
         + " s, so the environment it joined is unconfirmed; left running");
     }
@@ -375,10 +433,7 @@ bool SessionKeeper::startServer() {
     note("INFO", "the server joined the pinned environment " + pinned);
   } else {
     mismatches += 1;
-    terminateTree(serverID);
-    CloseHandle(server);
-    server = nullptr;
-    removeFile(recordPath);
+    dropServer();
     restorePointer(pinned, "the server registered " + registered + " instead of the pinned " + pinned + " and was stopped (attempt "
       + std::to_string(mismatches) + " of " + std::to_string(settings.maximumMismatches) + ")");
     if (mismatches >= settings.maximumMismatches) {
@@ -386,13 +441,12 @@ bool SessionKeeper::startServer() {
         + std::to_string(mismatches) + " times in a row. To accept a new environment (stranding the sessions of " + pinned
         + "), delete " + shown(pinPath) + ".");
     }
-    show("down");
-    return false;
+    return Start::wrongEnvironment;
   }
   if (running) {
     show("ready");
   }
-  return true;
+  return Start::running;
 }
 
 SessionKeeper::Login SessionKeeper::claudeLogin() {

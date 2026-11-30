@@ -55,12 +55,21 @@ has. The light of its mouth follows the link to that session:
 | green | the session is there |
 | amber, pulsing | it is being started |
 | grey | there is no session: none is kept, it has stopped, or Galena has given up |
-| red, pulsing | Claude Code is signed out. Galena says so once, and **Log in to Claude** on its right-click menu opens the sign-in; the session starts by itself once that is done |
+| red, pulsing | Claude Code is signed out. Galena says so once; the session starts by itself once the sign-in is done |
 
-- **The first start is shown.** With no environment pinned yet, the server opens in a terminal, so Claude Code's own
-  first questions, such as whether to trust the folder, are asked of the person and answered by them. Once Galena is
-  green that terminal can be closed; the session comes back hidden. `galena.exe --diagnostic` shows every start that
-  way. A shown server that fails waits for a key before its terminal closes.
+With no session Galena is dormant: eye shut, still, breathing slowly. It wakes when the light turns green, and for as
+long as it is speaking.
+
+- **No window opens by itself.** When the session needs the person at a terminal, a power button takes the eye's
+  place and nothing happens until it is pressed. It goes away once the session is there.
+  - *First start.* Galena tries hidden. If the server registers, that is all. If it ends or stays silent for
+    `registrationWaitSeconds`, Claude Code probably has something to ask, such as whether to trust the folder: the
+    button opens the server in a terminal, where the person answers. Once Galena is green that terminal can be closed,
+    and the session comes back hidden.
+  - *Signed out.* The button, or **Log in to Claude** on the right-click menu, opens the sign-in.
+  - *Given up.* The button tries again.
+- **`galena.exe --diagnostic`** shows every start in a terminal without being asked. A shown server that fails waits
+  for a key before its terminal closes.
 - **A server that exits is started again**, after `restartDelaySeconds`, or `failedStartDelaySeconds` when it ran for
   less than `stableRunSeconds`. More than `maximumStarts` starts in `startWindowMinutes` and Galena gives up, grey, and
   says so.
@@ -74,7 +83,7 @@ has. The light of its mouth follows the link to that session:
   new environment, delete `pinnedEnvironment.txt`.
 - **Closing the body leaves the session running.** `restartBody` and the `quit` command close only the body, and the
   next body picks the running server up. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
-- **The lines Galena says by itself** (signed out, given up) are recordings in `lines` under `state`, made once with
+- **The lines Galena says by itself** (signed out, given up; it wakes to say them) are recordings in `lines` under `state`, made once with
   `python -m galenaClient recordLines`, so the body needs neither Python nor ElevenLabs when it speaks them.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
   hidden server wrote to its error output.
@@ -115,7 +124,7 @@ answers on a pipe; a second one started on the same pipe says so and exits.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button |
 
 ### Commands
 
@@ -127,6 +136,8 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `vocabulary` | `ok moods=<names> gestures=<names>` | every mood and gesture the body knows, comma separated |
 | `status` | `ok mood=<resting mood> speaking=<0 or 1> queued=<lines waiting>` | |
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
+| `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
+| `press` | `ok` | presses the power button, as a click on it does |
 | `mood <name>` | `ok` | sets the resting mood |
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |

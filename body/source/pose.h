@@ -42,9 +42,11 @@ struct Frame {
   float gazeY = 0.0f;
   float mouthCurve = 0.0f;
   float mouthLevel = 0.0f;
+  bool powerButton = false;
 };
 
 const MoodPose* findMood(std::string_view name);
+const MoodPose& dormantPose();
 const Gesture* findGesture(std::string_view name);
 const Link* findLink(std::string_view name);
 std::string moodNames();
@@ -56,6 +58,7 @@ class Animator {
  public:
   explicit Animator(const MoodPose& startMood);
   void setMood(const MoodPose& nextMood);
+  void setAwake(bool nowAwake);
   void startGesture(const Gesture& nextGesture);
   Frame advance(float elapsedSeconds, float speechLevel);
 
@@ -65,6 +68,7 @@ class Animator {
   float between(float low, float high);
 
   const MoodPose* mood;
+  bool awake = true;
   const Gesture* gesture = nullptr;
   float gestureSeconds = 0.0f;
   float seconds = 0.0f;

@@ -11,9 +11,11 @@
 #include "journal.h"
 
 // Posted to the body's window by the session keeper. linkMessage carries the link's name as a const char* in lParam;
-// lineMessage carries a recording's path as a std::wstring* the receiver deletes.
+// lineMessage carries a recording's path as a std::wstring* the receiver deletes; buttonMessage carries in wParam
+// whether the keeper is waiting for its power button to be pressed.
 inline constexpr UINT linkMessage = WM_APP + 2;
 inline constexpr UINT lineMessage = WM_APP + 3;
+inline constexpr UINT buttonMessage = WM_APP + 4;
 
 struct SessionSettings {
   std::filesystem::path home;
@@ -40,15 +42,17 @@ class SessionKeeper {
   SessionKeeper(const SessionKeeper&) = delete;
   SessionKeeper& operator=(const SessionKeeper&) = delete;
 
-  void requestLogin();
+  void press();
   void stop(bool withServer);
 
  private:
   enum class Login { in, out, unknown };
+  enum class Start { running, needsTerminal, wrongEnvironment };
 
   void run();
   void keep();
-  bool startServer();
+  Start startServer(bool inTerminal);
+  void dropServer();
   void releaseServer();
   Login claudeLogin();
   std::string pointerEnvironment(const std::filesystem::path& pointer);
@@ -61,6 +65,8 @@ class SessionKeeper {
   bool adoptServer();
   void recordServer();
   bool waitStop(DWORD milliseconds);
+  bool waitForPress();
+  void askForPress(bool asking);
   void show(const char* link);
   void say(const wchar_t* recording);
   void note(const char* level, const std::string& message);
@@ -75,7 +81,7 @@ class SessionKeeper {
   std::filesystem::path recordPath;
   std::filesystem::path errorLog;
   HANDLE stopEvent;
-  HANDLE loginEvent;
+  HANDLE pressEvent;
   HANDLE server = nullptr;
   DWORD serverID = 0;
   std::atomic<bool> stopsServer{false};

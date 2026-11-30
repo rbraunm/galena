@@ -133,11 +133,13 @@ class KeptSession(unittest.TestCase):
     writeTone(self.path("state", "lines", "login.wav"), 0.3)
     running = self.startBody()
     self.assertEqual(running.within(20, "link", "login"), "login")
+    self.assertEqual(running.within(5, "button", "shown"), "shown")
     time.sleep(3)
     self.assertEqual(self.starts(), [])
     self.assertEqual(self.journal().count("[INFO] said the recorded line login.wav"), 1)
     self.writeControl(loggedIn=True)
     self.assertEqual(running.within(20, "link", "ready"), "ready")
+    self.assertEqual(running.send("button"), "hidden")
     self.assertEqual(len(self.starts()), 1)
 
   def testAServerThatExitsIsStartedAgain(self):
@@ -158,11 +160,57 @@ class KeptSession(unittest.TestCase):
     while "[ERROR]" not in self.journal() and time.monotonic() < deadline:
       time.sleep(0.2)
     self.assertRegex(self.journal(), r"\[ERROR\] Claude Code Remote Control exited 3 times in 10 minutes\. Server said: the "
-      r"stand-in server was told to exit The session keeper has stopped; fix the cause, then restart Galena\.")
+      r"stand-in server was told to exit Galena has stopped trying; its power button tries again\.")
     self.assertEqual(running.within(5, "link", "down"), "down")
+    self.assertEqual(running.within(5, "button", "shown"), "shown")
     self.assertEqual(len(self.starts()), 3)
     time.sleep(1)
     self.assertEqual(self.journal().count("[INFO] said the recorded line gaveUp.wav"), 1)
+
+  def testPressingThePowerButtonAfterItGaveUpTriesAgain(self):
+    self.pin("env_first")
+    self.writeControl(exitAfterStarts=99)
+    running = self.startBody()
+    self.assertEqual(running.within(60, "button", "shown"), "shown")
+    self.writeControl(exitAfterStarts=0)
+    self.assertEqual(running.send("press"), "")
+    self.assertEqual(running.within(20, "link", "ready"), "ready")
+    self.assertEqual(running.send("button"), "hidden")
+    self.assertEqual(len(self.starts()), 4)
+    self.assertIn("[INFO] trying again at the press of the power button", self.journal())
+
+  def testAFirstStartThatRegistersHiddenIsPinnedWithNoButtonAndNoWindow(self):
+    terminalsBefore = visibleTerminals()
+    running = self.startBody()
+    self.assertEqual(running.within(20, "link", "ready"), "ready")
+    self.assertEqual(running.send("button"), "hidden")
+    self.assertEqual(visibleTerminals() - terminalsBefore, set())
+    with open(self.path("state", "pinnedEnvironment.txt"), encoding="ascii") as pinFile:
+      self.assertEqual(pinFile.read().strip(), "env_first")
+    self.assertIn("[INFO] pinned environment env_first", self.journal())
+
+  def testAFirstStartThatEndsUnregisteredShowsThePowerButtonAndOpensNothing(self):
+    self.writeControl(registers=None, exitAfterStarts=99)
+    terminalsBefore = visibleTerminals()
+    running = self.startBody()
+    self.assertEqual(running.within(20, "button", "shown"), "shown")
+    self.assertEqual(running.send("link"), "down")
+    time.sleep(3)
+    self.assertEqual(len(self.starts()), 1)
+    self.assertEqual(visibleTerminals() - terminalsBefore, set())
+    self.assertIn("[WARN] the first start, hidden, ended without registering an environment. Server said: the stand-in server "
+      "was told to exit Claude Code may need to ask something in a terminal: the power button opens one", self.journal())
+    self.assertFalse(os.path.exists(self.path("state", "pinnedEnvironment.txt")))
+
+  def testAFirstStartThatNeverRegistersIsStoppedAndShowsThePowerButton(self):
+    self.writeControl(registers=None)
+    running = self.startBody(registrationWaitSeconds=2)
+    self.assertEqual(running.within(20, "button", "shown"), "shown")
+    self.assertIn("[WARN] the first start, hidden, did not register an environment within 2 s.", self.journal())
+    time.sleep(1.5)
+    self.assertGreater(self.heartbeatAge(), 1)
+    self.assertEqual(len(self.starts()), 1)
+    self.assertFalse(os.path.exists(self.path("state", "session.txt")))
 
   def testAMissingRecordingIsNotedAndTheSessionIsStillKept(self):
     self.pin("env_first")
@@ -209,6 +257,7 @@ class KeptSession(unittest.TestCase):
     self.assertRegex(self.journal(), r"\[ERROR\] Claude Code Remote Control registered a new environment instead of the "
       r"pinned env_first 2 times in a row\.")
     self.assertEqual(running.within(5, "link", "down"), "down")
+    self.assertEqual(running.within(5, "button", "shown"), "shown")
     with open(self.pointerPath, encoding="utf-8") as pointer:
       self.assertEqual(json.load(pointer)["environmentId"], "env_first")
     with open(self.path("state", "pinnedEnvironment.txt"), encoding="ascii") as pinFile:
@@ -242,6 +291,10 @@ class NoSession(unittest.TestCase):
         with self.assertRaises(body.BodyError) as raised:
           running.send("link ready")
         self.assertEqual(str(raised.exception), 'unknown command "link ready"')
+        self.assertEqual(running.send("button"), "hidden")
+        with self.assertRaises(body.BodyError) as raised:
+          running.send("press")
+        self.assertEqual(str(raised.exception), "there is no power button to press")
       finally:
         running.close()
 
