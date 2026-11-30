@@ -107,7 +107,7 @@ class FrontTests(unittest.TestCase):
       return sorted(tool.name for tool in front.tools())
 
     self.assertEqual(self.withFront(work, galenaWorker),
-      ["forgetPhrase", "gesture", "listPhrases", "reloadGalena", "restartBody", "savePhrase", "say", "sayPhrase", "setMood",
+      ["forgetPhrase", "gesture", "greet", "listPhrases", "reloadGalena", "restartBody", "savePhrase", "say", "sayPhrase", "setMood",
         "stopSpeaking"])
 
 

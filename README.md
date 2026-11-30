@@ -20,6 +20,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 |---|---|
 | `say(text, mood)` | makes a new line (at most 800 characters) with ElevenLabs and speaks it while the body acts the mood; returns at once with the line's length. The recording is not kept. A line said while another plays waits its turn |
 | `sayPhrase(name)` | speaks a saved phrase in the mood it was saved with, without ElevenLabs |
+| `greet()` | says the saved greeting for the time of day: `goodMorning` before noon, `goodAfternoon` until six, `goodEvening` after |
 | `listPhrases()` | every saved phrase, with the words and mood it was made from |
 | `savePhrase(name, text, mood)` | makes a short phrase or sound (at most 60 characters) and saves it under a name, replacing one already there |
 | `forgetPhrase(name)` | removes a saved phrase and its recording |
