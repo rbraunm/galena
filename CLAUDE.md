@@ -12,6 +12,7 @@ these are the rules particular to this repo.
 - The body keeps the Claude session (`session.cpp`) and is the only thing that starts it. The session gets the environment of a fresh sign-in, never the body's own, which may have come from another Claude Code session.
 - Galena does not answer Claude Code's questions for the person. A folder's trust is theirs to give, in a terminal they opened.
 - No window opens by itself. Whatever needs the person at a terminal waits behind the power button until they press it; only `--diagnostic` shows a terminal unasked.
+- A terminal Galena opens is hosted by `conhost.exe` directly, never left to Windows' default terminal: a Windows Terminal tab opened by handoff does not pass typing to a program reading raw keys.
 - With no session Galena is dormant: nothing about it moves or looks around as if someone were there.
 - The light is the session keeper's word alone; no command sets it.
 - The body runs from its installed copy, never from `body\build`: a body running from there locks the file the next build writes. After a build, `restartBody` installs it.
