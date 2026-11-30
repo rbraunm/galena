@@ -134,10 +134,23 @@ Started startConsole(const std::wstring& commandLine, const std::wstring& folder
   startup.wShowWindow = static_cast<WORD>(visible ? SW_SHOWNORMAL : SW_HIDE);
   PROCESS_INFORMATION information{};
   std::wstring line = commandLine;
+  DWORD creation = CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT;
+  if (visible) {
+    // A shown program is hosted by the classic console directly. Left to Windows, a new console may be handed to
+    // Windows Terminal, and a tab opened that way does not pass typing to a program reading raw keys.
+    wchar_t system[MAX_PATH];
+    GetSystemDirectoryW(system, MAX_PATH);
+    line = quotedArgument(std::wstring(system) + L"\\conhost.exe") + L" " + commandLine;
+    creation = CREATE_UNICODE_ENVIRONMENT;
+  }
   const SignInEnvironment environment;
-  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE | CREATE_UNICODE_ENVIRONMENT,
-      environment.get(), folder.c_str(), &startup, &information)) {
+  if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, creation, environment.get(), folder.c_str(), &startup,
+      &information)) {
     throw windowsFailure("start a program in its own console");
+  }
+  if (visible) {
+    // The click that asked for the terminal went to Galena, so the right to take the keyboard is Galena's to pass on.
+    AllowSetForegroundWindow(information.dwProcessId);
   }
   CloseHandle(information.hThread);
   return Started{information.hProcess, information.dwProcessId};
@@ -180,8 +193,7 @@ void terminateTree(DWORD rootID) {
   for (auto processID = tree.rbegin(); processID != tree.rend(); ++processID) {
     const HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, *processID);
     if (process != nullptr) {
-      // Exit code 0: Windows Terminal closes a tab only after a clean exit, and keeps any other open with a notice.
-      TerminateProcess(process, 0);
+      TerminateProcess(process, 1);
       CloseHandle(process);
     }
   }

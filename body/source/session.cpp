@@ -389,8 +389,10 @@ SessionKeeper::Start SessionKeeper::startServer(bool inTerminal) {
   preparePointer(pinned);
   const std::filesystem::file_time_type writtenAfter = pointerWriteTime();
   const bool visible = diagnostic || inTerminal;
+  // The spawn mode is given because, left out, the server asks for it, and that question takes no keys in a terminal
+  // Galena opened.
   const std::wstring serverCommand = quotedArgument(settings.claude.wstring()) + L" remote-control --name "
-    + quotedArgument(settings.name) + L" --capacity 1";
+    + quotedArgument(settings.name) + L" --spawn same-dir --capacity 1";
   // Hidden, the server's complaints go to a file. Shown, a server that fails waits for a key, so what it said can be
   // read before the terminal closes.
   const std::wstring ending = visible ? std::wstring(L" || pause") : L" 2> " + quotedArgument(errorLog.wstring());
@@ -575,6 +577,13 @@ bool SessionKeeper::adoptServer() {
   }
   server = process;
   serverID = processID;
+  // With nothing pinned the recorded server never registered: it is a first start left waiting, not a session to keep.
+  if (pinnedEnvironment().empty()) {
+    dropServer();
+    note("WARN", "stopped the server left by an earlier body (pid " + std::to_string(processID)
+      + "): it had not registered an environment");
+    return false;
+  }
   return true;
 }
 

@@ -47,8 +47,8 @@ Startup folder (`shell:startup`) is all it takes to have both at sign-in.
 | `state`, `projects` | where Galena keeps its own files, and where Claude Code keeps its per-folder files; `%LOCALAPPDATA%\galena` and `%USERPROFILE%\.claude\projects` when left out |
 | `maximumStarts`, `startWindowMinutes`, `maximumMismatches`, `stableRunSeconds`, `restartDelaySeconds`, `failedStartDelaySeconds`, `registrationWaitSeconds`, `loginCheckSeconds` | the limits and waits below; 5, 10, 3, 120, 10, 60, 90 and 15 when left out |
 
-Galena runs `claude remote-control --name <name> --capacity 1` in `home`, hidden, with the environment a fresh sign-in
-has. The light of its mouth follows the link to that session:
+Galena runs `claude remote-control --name <name> --spawn same-dir --capacity 1` in `home`, hidden, with the environment
+a fresh sign-in has. (The spawn mode is given so that the server does not stop to ask for it.) The light of its mouth follows the link to that session:
 
 | Light | Means |
 |---|---|
@@ -70,6 +70,9 @@ long as it is speaking.
   - *Given up.* The button tries again.
 - **`galena.exe --diagnostic`** shows every start in a terminal without being asked. A shown server that fails waits
   for a key before its terminal closes.
+- **The terminal Galena opens is a classic console window**, hosted by `conhost.exe` directly. A new console left to
+  Windows may be handed to Windows Terminal, and a tab opened that way passes typing to a plain question but not to a
+  program reading raw keys, which is how Claude Code asks most things.
 - **A server that exits is started again**, after `restartDelaySeconds`, or `failedStartDelaySeconds` when it ran for
   less than `stableRunSeconds`. More than `maximumStarts` starts in `startWindowMinutes` and Galena gives up, grey, and
   says so.
@@ -82,7 +85,8 @@ long as it is speaking.
   back, and stops a server that joined any other. `maximumMismatches` of those in a row and it gives up. To accept a
   new environment, delete `pinnedEnvironment.txt`.
 - **Closing the body leaves the session running.** `restartBody` and the `quit` command close only the body, and the
-  next body picks the running server up. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
+  next body picks the running server up. A server that had not yet registered, left waiting on its first start, is
+  stopped instead and started afresh. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
 - **The lines Galena says by itself** (signed out, given up; it wakes to say them) are recordings in `lines` under `state`, made once with
   `python -m galenaClient recordLines`, so the body needs neither Python nor ElevenLabs when it speaks them.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last

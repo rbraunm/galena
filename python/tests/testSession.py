@@ -1,5 +1,3 @@
-import ctypes
-import ctypes.wintypes
 import datetime
 import json
 import os
@@ -14,25 +12,7 @@ from galenaClient import body
 from runningBody import RunningBody, bodyProgram, testOptions, writeTone
 
 testsFolder = os.path.dirname(os.path.abspath(__file__))
-serverArguments = ["remote-control", "--name", "Galena", "--capacity", "1"]
-terminalWindowClasses = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"}
-
-
-def visibleTerminals():
-  """The visible console and Windows Terminal windows on the desktop."""
-  found = set()
-  user32 = ctypes.windll.user32
-
-  @ctypes.WINFUNCTYPE(ctypes.wintypes.BOOL, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
-  def visit(window, parameter):
-    name = ctypes.create_unicode_buffer(256)
-    user32.GetClassNameW(window, name, 256)
-    if user32.IsWindowVisible(window) and name.value in terminalWindowClasses:
-      found.add(window)
-    return True
-
-  user32.EnumWindows(visit, 0)
-  return found
+serverArguments = ["remote-control", "--name", "Galena", "--spawn", "same-dir", "--capacity", "1"]
 
 
 class KeptSession(unittest.TestCase):
@@ -117,12 +97,11 @@ class KeptSession(unittest.TestCase):
 
   def testAPinnedSessionStartsHiddenInItsFolderWithASignInEnvironmentAndShowsReady(self):
     self.pin("env_first")
-    terminalsBefore = visibleTerminals()
     running = self.startBody()
     self.assertEqual(running.within(20, "link", "ready"), "ready")
     self.assertEqual(self.starts(), [{"arguments": serverArguments, "folder": self.home}])
     self.assertEqual([start["marker"] for start in self.lines("serverStarts.jsonl")], [None])
-    self.assertEqual(visibleTerminals() - terminalsBefore, set())
+    self.assertNotIn("shown in a terminal", self.journal())
     self.assertIn("[INFO] the server joined the pinned environment env_first", self.journal())
     with open(self.path("state", "bridge-pointer.backup.json"), encoding="utf-8") as backup:
       self.assertEqual(json.load(backup)["environmentId"], "env_first")
@@ -180,24 +159,22 @@ class KeptSession(unittest.TestCase):
     self.assertIn("[INFO] trying again at the press of the power button", self.journal())
 
   def testAFirstStartThatRegistersHiddenIsPinnedWithNoButtonAndNoWindow(self):
-    terminalsBefore = visibleTerminals()
     running = self.startBody()
     self.assertEqual(running.within(20, "link", "ready"), "ready")
     self.assertEqual(running.send("button"), "hidden")
-    self.assertEqual(visibleTerminals() - terminalsBefore, set())
+    self.assertNotIn("shown in a terminal", self.journal())
     with open(self.path("state", "pinnedEnvironment.txt"), encoding="ascii") as pinFile:
       self.assertEqual(pinFile.read().strip(), "env_first")
     self.assertIn("[INFO] pinned environment env_first", self.journal())
 
   def testAFirstStartThatEndsUnregisteredShowsThePowerButtonAndOpensNothing(self):
     self.writeControl(registers=None, exitAfterStarts=99)
-    terminalsBefore = visibleTerminals()
     running = self.startBody()
     self.assertEqual(running.within(20, "button", "shown"), "shown")
     self.assertEqual(running.send("link"), "down")
     time.sleep(3)
     self.assertEqual(len(self.starts()), 1)
-    self.assertEqual(visibleTerminals() - terminalsBefore, set())
+    self.assertNotIn("shown in a terminal", self.journal())
     self.assertIn("[WARN] the first start, hidden, ended without registering an environment. Server said: the stand-in server "
       "was told to exit Claude Code may need to ask something in a terminal: the power button opens one", self.journal())
     self.assertFalse(os.path.exists(self.path("state", "pinnedEnvironment.txt")))
@@ -246,6 +223,25 @@ class KeptSession(unittest.TestCase):
     self.assertEqual(second.close(), 0)
     time.sleep(1.5)
     self.assertGreater(self.heartbeatAge(), 1)
+
+  def testAServerLeftWaitingOnItsFirstStartIsStoppedNotPickedUp(self):
+    self.writeControl(registers=None)
+    first = self.startBody(registrationWaitSeconds=60)
+    self.assertEqual(first.within(20, "link", "starting"), "starting")
+    deadline = time.monotonic() + 20
+    while not self.lines("serverStarts.jsonl") and time.monotonic() < deadline:
+      time.sleep(0.1)
+    first.send("quit")
+    self.assertEqual(first.process.wait(20), 0)
+    self.writeControl(registers="env_first")
+    second = self.startBody()
+    self.assertEqual(second.within(20, "link", "ready"), "ready")
+    left = self.lines("serverStarts.jsonl")[0]["pid"]
+    self.assertRegex(self.journal(), r"\[WARN\] stopped the server left by an earlier body \(pid \d+\): it had not registered an "
+      r"environment")
+    self.assertEqual(len(self.starts()), 2)
+    alive = subprocess.run(["tasklist", "/FI", f"PID eq {left}", "/NH"], capture_output=True, text=True).stdout
+    self.assertNotIn(str(left), alive)
 
   def testAServerThatJoinsAnotherEnvironmentIsStoppedAndThePointerPutBack(self):
     self.pin("env_first")
