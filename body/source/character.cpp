@@ -15,7 +15,6 @@ namespace {
 const D2D1_COLOR_F outlineColor = D2D1::ColorF(0x16130f);
 const D2D1_COLOR_F shellColor = D2D1::ColorF(0xf1ecdf);
 const D2D1_COLOR_F shadeColor = D2D1::ColorF(0xd8d0bd);
-const D2D1_COLOR_F lightColor = D2D1::ColorF(0x3aa845);
 const D2D1_COLOR_F shadowColor = D2D1::ColorF(0x000000);
 constexpr float faceLeft = 46.0f;
 
@@ -129,8 +128,10 @@ void drawMouth(Painter& painter, const Frame& frame) {
     lip.push_back(D2D1::Point2F(x, 206.0f + wrap + bend - frame.mouthLevel * 8.0f * arch));
     light.push_back(D2D1::Point2F(x, 219.0f + wrap + bend + frame.mouthLevel * 9.0f * arch * wave));
   }
-  painter.line(light, lightColor, 17.0f, 0.12f + 0.3f * frame.mouthLevel);
-  painter.line(light, lightColor, 8.0f);
+  const D2D1_COLOR_F lightColor = D2D1::ColorF(frame.link->lightColor);
+  const float pulse = frame.link->pulses ? 0.55f + 0.45f * std::sin(frame.seconds * 4.0f) : 1.0f;
+  painter.line(light, lightColor, 17.0f, (0.12f + 0.3f * frame.mouthLevel) * pulse);
+  painter.line(light, lightColor, 8.0f, pulse);
   painter.line(lip, outlineColor, 5.0f);
 }
 

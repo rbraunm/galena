@@ -8,12 +8,16 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_executable(galena WIN32
   source/main.cpp
-  source/place.cpp
   source/character.cpp
   source/commandPipe.cpp
+  source/journal.cpp
+  source/place.cpp
   source/pose.cpp
+  source/process.cpp
+  source/session.cpp
   source/speech.cpp
-  source/surface.cpp)
+  source/surface.cpp
+  source/text.cpp)
 target_compile_definitions(galena PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(galena PRIVATE /W4 /WX /permissive- /utf-8)
-target_link_libraries(galena PRIVATE d2d1 windowscodecs winmm)
+target_link_libraries(galena PRIVATE d2d1 userenv windowscodecs winmm)

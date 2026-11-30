@@ -3,6 +3,9 @@
 #include <cmath>
 #include <cstdio>
 #include <deque>
+#include <filesystem>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -13,51 +16,35 @@
 #include "character.h"
 #include "commandPipe.h"
 #include "failure.h"
+#include "journal.h"
 #include "place.h"
 #include "pose.h"
+#include "session.h"
 #include "speech.h"
 #include "surface.h"
+#include "text.h"
 
 namespace {
 
 constexpr UINT_PTR frameTimer = 1;
 constexpr UINT quitMenuItem = 1;
+constexpr UINT loginMenuItem = 2;
 const wchar_t* const windowClassName = L"galenaBody";
 
 struct Options {
   std::wstring pipeName = L"galena";
   bool silent = false;
   bool hidden = false;
+  bool diagnostic = false;
   float scale = 0.6f;
   std::wstring placePath;
+  std::wstring settingsPath;
   std::wstring renderPath;
   std::string renderMood = "neutral";
+  std::string renderLink = "ready";
   float renderLevel = 0.0f;
   float renderSeconds = 0.0f;
 };
-
-std::string narrow(const std::wstring& text) {
-  if (text.empty()) {
-    return {};
-  }
-  const int length = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
-  std::string bytes(static_cast<size_t>(length), 0);
-  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), bytes.data(), length, nullptr, nullptr);
-  return bytes;
-}
-
-std::wstring widen(const std::string& bytes) {
-  if (bytes.empty()) {
-    return {};
-  }
-  const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), nullptr, 0);
-  if (length == 0) {
-    throw std::runtime_error("the text is not valid UTF-8");
-  }
-  std::wstring text(static_cast<size_t>(length), 0);
-  MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), text.data(), length);
-  return text;
-}
 
 float numberOption(const std::wstring& name, const std::wstring& value, float lowest, float highest) {
   size_t used = 0;
@@ -90,6 +77,10 @@ Options parseOptions() {
       options.hidden = true;
       continue;
     }
+    if (name == L"--diagnostic") {
+      options.diagnostic = true;
+      continue;
+    }
     if (index + 1 >= count) {
       throw std::runtime_error("unknown option or missing value: " + narrow(name));
     }
@@ -98,12 +89,16 @@ Options parseOptions() {
       options.pipeName = value;
     } else if (name == L"--place") {
       options.placePath = value;
+    } else if (name == L"--settings") {
+      options.settingsPath = value;
     } else if (name == L"--scale") {
       options.scale = numberOption(name, value, 0.2f, 3.0f);
     } else if (name == L"--render") {
       options.renderPath = value;
     } else if (name == L"--mood") {
       options.renderMood = narrow(value);
+    } else if (name == L"--link") {
+      options.renderLink = narrow(value);
     } else if (name == L"--level") {
       options.renderLevel = numberOption(name, value, 0.0f, 1.0f);
     } else if (name == L"--seconds") {
@@ -113,9 +108,6 @@ Options parseOptions() {
     }
   }
   LocalFree(arguments);
-  if (options.placePath.empty()) {
-    options.placePath = defaultPlacePath();
-  }
   return options;
 }
 
@@ -125,6 +117,14 @@ const MoodPose& requireMood(const std::string& name) {
     throw std::runtime_error("unknown mood \"" + name + "\"; known: " + moodNames());
   }
   return *mood;
+}
+
+const Link& requireLink(const std::string& name) {
+  const Link* link = findLink(name);
+  if (link == nullptr) {
+    throw std::runtime_error("unknown link \"" + name + "\"; known: " + linkNames());
+  }
+  return *link;
 }
 
 POINT wholeNumberPair(const std::string& text) {
@@ -153,7 +153,13 @@ class Body {
   Body(const Options& chosen, HINSTANCE instance)
     : options(chosen), pixelScale(chosen.scale * static_cast<float>(GetDpiForSystem()) / 96.0f),
       width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)), surface(width, height),
-      restingMood(&requireMood("neutral")), animator(*restingMood), player(chosen.silent) {
+      restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood), player(chosen.silent) {
+    if (options.placePath.empty()) {
+      options.placePath = (localFolder() / L"place.txt").wstring();
+    }
+    if (options.settingsPath.empty()) {
+      options.settingsPath = (localFolder() / L"settings.txt").wstring();
+    }
     WNDCLASSEXW windowClass{};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.lpfnWndProc = route;
@@ -163,14 +169,9 @@ class Body {
     if (RegisterClassExW(&windowClass) == 0) {
       throw windowsFailure("register the window class");
     }
-    RECT workArea{};
-    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
-      throw windowsFailure("read the desktop's work area");
-    }
-    position = POINT{workArea.right - width - 24, workArea.bottom - height - 4};
+    position = startingCorner();
     POINT kept{};
-    if (readPlace(options.placePath, kept)
-        && MonitorFromPoint(POINT{kept.x + width / 2, kept.y + height / 2}, MONITOR_DEFAULTTONULL) != nullptr) {
+    if (readPlace(options.placePath, kept) && onAScreen(kept)) {
       position = kept;
     }
     window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClassName, L"Galena",
@@ -181,6 +182,10 @@ class Body {
   }
 
   int run() {
+    const std::optional<SessionSettings> settings = readSessionSettings(options.settingsPath);
+    if (options.diagnostic && !settings) {
+      throw std::runtime_error("there is no session to show: " + narrow(options.settingsPath) + " does not exist");
+    }
     const HANDLE pipe = createCommandPipe(options.pipeName);
     std::thread(serveCommands, pipe, window).detach();
     lastTick = std::chrono::steady_clock::now();
@@ -190,6 +195,11 @@ class Body {
     }
     if (SetTimer(window, frameTimer, 16, nullptr) == 0) {
       throw windowsFailure("start the frame timer");
+    }
+    if (settings) {
+      journal.emplace(settings->state / L"logs");
+      journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(settings->home.wstring()));
+      keeper = std::make_unique<SessionKeeper>(*settings, options.diagnostic, window, *journal);
     }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -228,6 +238,14 @@ class Body {
         }
         return 1;
       }
+      case linkMessage:
+        link = &requireLink(reinterpret_cast<const char*>(lParam));
+        return 0;
+      case lineMessage: {
+        const std::unique_ptr<std::wstring> recording(reinterpret_cast<std::wstring*>(lParam));
+        sayRecordedLine(*recording);
+        return 0;
+      }
       case WM_TIMER:
         tick();
         return 0;
@@ -258,9 +276,16 @@ class Body {
       case WM_RBUTTONUP:
         showMenu();
         return 0;
+      case WM_DISPLAYCHANGE:
+        if (!onAScreen(position)) {
+          position = startingCorner();
+          writePlace(options.placePath, position);
+        }
+        return 0;
       case WM_DESTROY:
         KillTimer(target, frameTimer);
         player.stop();
+        keeper.reset();
         PostQuitMessage(0);
         return 0;
       default:
@@ -268,16 +293,56 @@ class Body {
     }
   }
 
+  POINT startingCorner() const {
+    RECT workArea{};
+    if (!SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0)) {
+      throw windowsFailure("read the desktop's work area");
+    }
+    return POINT{workArea.right - width - 24, workArea.bottom - height - 4};
+  }
+
+  bool onAScreen(POINT place) const {
+    return MonitorFromPoint(POINT{place.x + width / 2, place.y + height / 2}, MONITOR_DEFAULTTONULL) != nullptr;
+  }
+
+  // Closing the body leaves the Claude session running for the next body to pick up; shutting down ends both.
+  void shutDown() {
+    if (keeper) {
+      keeper->stop(true);
+    }
+    DestroyWindow(window);
+  }
+
   void showMenu() {
     const HMENU menu = CreatePopupMenu();
+    if (keeper && std::string_view(link->name) == "login") {
+      AppendMenuW(menu, MF_STRING, loginMenuItem, L"Log in to Claude");
+    }
     AppendMenuW(menu, MF_STRING, quitMenuItem, L"Quit Galena");
     POINT cursor{};
     GetCursorPos(&cursor);
     SetForegroundWindow(window);
     const BOOL chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, window, nullptr);
     DestroyMenu(menu);
-    if (chosen == static_cast<BOOL>(quitMenuItem)) {
-      DestroyWindow(window);
+    if (chosen == static_cast<BOOL>(loginMenuItem)) {
+      keeper->requestLogin();
+    } else if (chosen == static_cast<BOOL>(quitMenuItem)) {
+      shutDown();
+    }
+  }
+
+  void sayRecordedLine(const std::wstring& recording) {
+    try {
+      if (!std::filesystem::exists(recording)) {
+        throw std::runtime_error("there is no recording at " + narrow(recording));
+      }
+      queue.push_back(Utterance{loadRecording(recording), &requireMood("worried")});
+      if (!speaking) {
+        startNextUtterance();
+      }
+      journal->write("INFO", "said the recorded line " + narrow(std::filesystem::path(recording).filename().wstring()));
+    } catch (const std::exception& error) {
+      journal->write("WARN", std::string("a line was not said: ") + error.what());
     }
   }
 
@@ -291,6 +356,9 @@ class Body {
     if (verb == "status" && rest.empty()) {
       return std::string("ok mood=") + restingMood->name + " speaking=" + (speaking ? "1" : "0") + " queued="
         + std::to_string(queue.size());
+    }
+    if (verb == "link" && rest.empty()) {
+      return std::string("ok ") + link->name;
     }
     if (verb == "mood") {
       restingMood = &requireMood(rest);
@@ -336,6 +404,13 @@ class Body {
       PostMessageW(window, WM_CLOSE, 0, 0);
       return "ok";
     }
+    if (verb == "shutdown" && rest.empty()) {
+      if (keeper) {
+        keeper->stop(true);
+      }
+      PostMessageW(window, WM_CLOSE, 0, 0);
+      return "ok";
+    }
     throw std::runtime_error("unknown command \"" + line + "\"");
   }
 
@@ -366,7 +441,8 @@ class Body {
       if (!speaking) {
         animator.setMood(*restingMood);
       }
-      const Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
+      Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
+      frame.link = link;
       surface.draw(frame, pixelScale);
       if (!options.hidden) {
         surface.present(window, position);
@@ -384,6 +460,7 @@ class Body {
   int height;
   Surface surface;
   const MoodPose* restingMood;
+  const Link* link;
   Animator animator;
   SpeechPlayer player;
   std::deque<Utterance> queue;
@@ -394,12 +471,16 @@ class Body {
   POINT grabOffset{};
   std::chrono::steady_clock::time_point lastTick;
   int exitCode = 0;
+  std::optional<Journal> journal;
+  std::unique_ptr<SessionKeeper> keeper;
 };
 
 void renderStill(const Options& options) {
   const MoodPose& mood = requireMood(options.renderMood);
   Surface surface(pixels(canvasWidth, options.scale), pixels(canvasHeight, options.scale));
-  surface.draw(stillFrame(mood, options.renderSeconds, options.renderLevel), options.scale);
+  Frame frame = stillFrame(mood, options.renderSeconds, options.renderLevel);
+  frame.link = &requireLink(options.renderLink);
+  surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }
 

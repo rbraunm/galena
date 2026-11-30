@@ -5,7 +5,7 @@ import unittest
 import uuid
 
 from galenaClient import body, deploy
-from runningBody import bodyProgram
+from runningBody import bodyProgram, testOptions
 
 
 class RestartBody(unittest.TestCase):
@@ -15,7 +15,7 @@ class RestartBody(unittest.TestCase):
     self.pipe = f"galenaTest{uuid.uuid4().hex}"
     self.addCleanup(deploy.stopBody, self.pipe)
     self.installed = os.path.join(self.folder.name, "installed", "galena.exe")
-    self.options = ("--hidden", "--silent", "--place", os.path.join(self.folder.name, "place.txt"))
+    self.options = testOptions(os.path.join(self.folder.name, "place.txt"))
 
   def removeFolder(self):
     # Windows keeps a program's file locked for a moment after its process has gone.

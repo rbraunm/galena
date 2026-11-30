@@ -1,15 +1,17 @@
 # Galena
 
 Galena is a small character that lives on the Windows desktop and gives a Claude session a face and a voice: a boxy
-screen head on four legs, with one eye and a green line for a mouth. A session says a line with a mood; Galena speaks
-it aloud in its own voice while the body acts it, and the green line moves with the sound.
+screen head on four legs, with one eye and a line of light for a mouth. A session says a line with a mood; Galena
+speaks it aloud in its own voice while the body acts it, and the line moves with the sound. Galena also keeps that
+session running: it starts Claude Code's Remote Control server at sign-in, so the session is reached from
+claude.ai/code or the Claude app, and the colour of its mouth shows whether the session is there.
 
 ![Galena's moods](docs/moods.png)
 
 | Piece | Role |
 |---|---|
-| `body/` | `galena.exe`, the body: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, and takes commands on a named pipe |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs, with every line kept on disk) and saying a line (`speech.py`) |
+| `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs, with every line kept on disk), saying a line (`speech.py`), and installing a build (`deploy.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -20,10 +22,57 @@ it aloud in its own voice while the body acts it, and the green line moves with 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
-| `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was |
+| `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
 | `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
 
 Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. Gestures: nod, tilt, hop, tap, shake.
+
+## The session Galena keeps
+
+With a settings file, `galena.exe` keeps one Claude Code session alive. A shortcut to the installed `galena.exe` in the
+Startup folder (`shell:startup`) is all it takes to have both at sign-in.
+
+`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, Galena is a body only.
+
+| Key | Is |
+|---|---|
+| `home` | the folder the session runs in; required |
+| `claude` | the `claude.exe` to run; found on the PATH when left out |
+| `name` | the session's name in claude.ai/code; `Galena` when left out |
+| `state`, `projects` | where Galena keeps its own files, and where Claude Code keeps its per-folder files; `%LOCALAPPDATA%\galena` and `%USERPROFILE%\.claude\projects` when left out |
+| `maximumStarts`, `startWindowMinutes`, `maximumMismatches`, `stableRunSeconds`, `restartDelaySeconds`, `failedStartDelaySeconds`, `registrationWaitSeconds`, `loginCheckSeconds` | the limits and waits below; 5, 10, 3, 120, 10, 60, 90 and 15 when left out |
+
+Galena runs `claude remote-control --name <name> --capacity 1` in `home`, hidden, with the environment a fresh sign-in
+has. The light of its mouth follows the link to that session:
+
+| Light | Means |
+|---|---|
+| green | the session is there |
+| amber, pulsing | it is being started |
+| grey | there is no session: none is kept, it has stopped, or Galena has given up |
+| red, pulsing | Claude Code is signed out. Galena says so once, and **Log in to Claude** on its right-click menu opens the sign-in; the session starts by itself once that is done |
+
+- **The first start is shown.** With no environment pinned yet, the server opens in a terminal, so Claude Code's own
+  first questions, such as whether to trust the folder, are asked of the person and answered by them. Once Galena is
+  green that terminal can be closed; the session comes back hidden. `galena.exe --diagnostic` shows every start that
+  way. A shown server that fails waits for a key before its terminal closes.
+- **A server that exits is started again**, after `restartDelaySeconds`, or `failedStartDelaySeconds` when it ran for
+  less than `stableRunSeconds`. More than `maximumStarts` starts in `startWindowMinutes` and Galena gives up, grey, and
+  says so.
+- **The session stays in one Remote Control environment.** Every claude.ai session belongs to the environment its
+  server registered, so a server that registers a new one strands the old sessions. The server reuses the environment
+  named in its pointer file (`bridge-pointer.json` under `projects`), and registers a new one when the pointer is
+  missing, names a process ID that is alive again (possible once the pointer is over 4 hours old), or Anthropic
+  answers that the environment is gone. Galena pins the first environment the server registers. Before each start it
+  makes the pointer name the pinned environment and refreshes its write time; after each start it reads the pointer
+  back, and stops a server that joined any other. `maximumMismatches` of those in a row and it gives up. To accept a
+  new environment, delete `pinnedEnvironment.txt`.
+- **Closing the body leaves the session running.** `restartBody` and the `quit` command close only the body, and the
+  next body picks the running server up. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
+- **The lines Galena says by itself** (signed out, given up) are recordings in `lines` under `state`, made once with
+  `python -m galenaClient recordLines`, so the body needs neither Python nor ElevenLabs when it speaks them.
+- **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
+  hidden server wrote to its error output.
 
 ## Reloading
 
@@ -49,7 +98,7 @@ $cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 ```
 
 `galena.exe` starts Galena at the bottom right of the desktop, or where it was last left. Drag it to move it;
-right-click it to quit. Clicks pass through the empty space around it, and it never takes the foreground. One body
+right-click it for its menu. Clicks pass through the empty space around it, and it never takes the foreground. One body
 answers on a pipe; a second one started on the same pipe says so and exits.
 
 | Option | Does |
@@ -57,9 +106,11 @@ answers on a pipe; a second one started on the same pipe says so and exits.
 | `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
 | `--pipe <name>` | the pipe to answer on; `galena` by default |
 | `--place <file>` | where the body keeps its place on the desktop; `%LOCALAPPDATA%\galena\place.txt` by default. A place off every screen gives way to the bottom right |
+| `--settings <file>` | the session's settings; `%LOCALAPPDATA%\galena\settings.txt` by default |
+| `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--level <0-1>] [--seconds <n>]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would |
 
 ### Commands
 
@@ -70,13 +121,15 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 |---|---|---|
 | `vocabulary` | `ok moods=<names> gestures=<names>` | every mood and gesture the body knows, comma separated |
 | `status` | `ok mood=<resting mood> speaking=<0 or 1> queued=<lines waiting>` | |
+| `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `mood <name>` | `ok` | sets the resting mood |
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
 | `stop` | `ok` | cuts off the line and drops the queue |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
-| `quit` | `ok` | closes the body |
+| `quit` | `ok` | closes the body and leaves the session running |
+| `shutdown` | `ok` | stops the session's server and closes the body |
 
 ## Voice
 
@@ -95,7 +148,7 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Tests (the network and OpenBao stood in for; the real body, hidden and silent, on pipes of its own):
+Tests (the network, OpenBao and Claude Code stood in for; the real body, hidden and silent, on pipes of its own):
 
 ```powershell
 cd python

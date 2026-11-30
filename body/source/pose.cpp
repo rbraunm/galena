@@ -32,6 +32,14 @@ constexpr std::array<MoodPose, 9> moods = {{
 
 constexpr std::array<Gesture, 5> gestures = {{{"nod", 0.7f}, {"tilt", 1.1f}, {"hop", 0.5f}, {"tap", 1.0f}, {"shake", 0.8f}}};
 
+// The mouth's light shows the link to the Claude session: there, on its way, gone, or waiting on a login.
+constexpr std::array<Link, 4> links = {{
+  {"ready", 0x3aa845, false},
+  {"starting", 0xe0a52e, true},
+  {"down", 0x8c8a84, false},
+  {"login", 0xd9483b, true},
+}};
+
 template <typename Entries>
 std::string joinedNames(const Entries& entries) {
   std::string names;
@@ -60,8 +68,17 @@ const Gesture* findGesture(std::string_view name) {
   return found == gestures.end() ? nullptr : &*found;
 }
 
+const Link* findLink(std::string_view name) {
+  const auto found = std::find_if(links.begin(), links.end(), [name](const Link& link) { return name == link.name; });
+  return found == links.end() ? nullptr : &*found;
+}
+
 std::string moodNames() {
   return joinedNames(moods);
+}
+
+std::string linkNames() {
+  return joinedNames(links);
 }
 
 std::string gestureNames() {
@@ -70,6 +87,7 @@ std::string gestureNames() {
 
 Frame stillFrame(const MoodPose& mood, float seconds, float mouthLevel) {
   Frame frame;
+  frame.link = findLink("ready");
   frame.seconds = seconds;
   frame.tiltDegrees = mood.tiltDegrees;
   frame.headDrop = mood.crouch;

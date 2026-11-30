@@ -22,7 +22,14 @@ struct Gesture {
   float seconds;
 };
 
+struct Link {
+  const char* name;
+  unsigned int lightColor;
+  bool pulses;
+};
+
 struct Frame {
+  const Link* link = nullptr;
   float seconds = 0.0f;
   float tiltDegrees = 0.0f;
   float headDrop = 0.0f;
@@ -39,8 +46,10 @@ struct Frame {
 
 const MoodPose* findMood(std::string_view name);
 const Gesture* findGesture(std::string_view name);
+const Link* findLink(std::string_view name);
 std::string moodNames();
 std::string gestureNames();
+std::string linkNames();
 Frame stillFrame(const MoodPose& mood, float seconds, float mouthLevel);
 
 class Animator {
