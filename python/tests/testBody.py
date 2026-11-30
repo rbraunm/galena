@@ -1,0 +1,120 @@
+import os
+import struct
+import subprocess
+import tempfile
+import unittest
+
+from galenaClient import body
+from runningBody import RunningBody, bodyProgram, writeTone
+
+moods = ["neutral", "pleased", "amused", "dry", "curious", "worried", "sorry", "excited", "sleepy"]
+gestures = ["nod", "tilt", "hop", "tap", "shake"]
+
+
+class BodyCommands(unittest.TestCase):
+  def setUp(self):
+    self.folder = tempfile.TemporaryDirectory()
+    self.addCleanup(self.folder.cleanup)
+    self.body = RunningBody()
+    self.addCleanup(self.body.close)
+
+  def tone(self, name, seconds, channels=1):
+    return writeTone(os.path.join(self.folder.name, name), seconds, channels)
+
+  def refusal(self, line):
+    with self.assertRaises(body.BodyError) as raised:
+      self.body.send(line)
+    return str(raised.exception)
+
+  def testStartsNeutralAndQuiet(self):
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testVocabularyNamesEveryMoodAndGesture(self):
+    self.assertEqual(body.vocabulary(self.body.pipe), {"moods": moods, "gestures": gestures})
+
+  def testMoodSetsTheRestingMood(self):
+    self.assertEqual(self.body.send("mood dry"), "")
+    self.assertEqual(self.body.send("status"), "mood=dry speaking=0 queued=0")
+
+  def testUnknownMoodIsRefusedWithTheKnownOnes(self):
+    self.assertEqual(self.refusal("mood grumpy"), 'unknown mood "grumpy"; known: ' + ",".join(moods))
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testEveryGestureIsAccepted(self):
+    for gesture in gestures:
+      self.assertEqual(self.body.send(f"gesture {gesture}"), "")
+
+  def testUnknownGestureIsRefusedWithTheKnownOnes(self):
+    self.assertEqual(self.refusal("gesture moonwalk"), 'unknown gesture "moonwalk"; known: ' + ",".join(gestures))
+
+  def testUnknownCommandIsRefused(self):
+    self.assertEqual(self.refusal("dance now"), 'unknown command "dance now"')
+
+  def testSayPlaysTheRecordingThenFallsQuiet(self):
+    self.assertEqual(self.body.send("say dry " + self.tone("line.wav", 0.6)), "600")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=1 queued=0")
+    self.assertEqual(self.body.statusWithin(3, "mood=neutral speaking=0 queued=0"), "mood=neutral speaking=0 queued=0")
+
+  def testASecondLineWaitsItsTurn(self):
+    self.body.send("say neutral " + self.tone("first.wav", 0.6))
+    self.assertEqual(self.body.send("say pleased " + self.tone("second line.wav", 0.4)), "400")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=1 queued=1")
+    self.assertEqual(self.body.statusWithin(3, "mood=neutral speaking=1 queued=0"), "mood=neutral speaking=1 queued=0")
+    self.assertEqual(self.body.statusWithin(3, "mood=neutral speaking=0 queued=0"), "mood=neutral speaking=0 queued=0")
+
+  def testStopCutsTheLineAndDropsTheQueue(self):
+    self.body.send("say neutral " + self.tone("first.wav", 2.0))
+    self.body.send("say neutral " + self.tone("second.wav", 2.0))
+    self.assertEqual(self.body.send("stop"), "")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testStereoRecordingIsRefused(self):
+    self.assertEqual(self.refusal("say neutral " + self.tone("stereo.wav", 0.2, channels=2)),
+      "the recording must be 16-bit mono PCM; it is encoding 1, 2 channels, 16 bits")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testMissingRecordingIsRefused(self):
+    self.assertEqual(self.refusal("say neutral " + os.path.join(self.folder.name, "absent.wav")), "the recording file cannot be opened")
+
+  def testSayWithoutARecordingIsRefused(self):
+    self.assertEqual(self.refusal("say neutral"), "say takes a mood and a recording's path")
+
+  def testSayInAnUnknownMoodPlaysNothing(self):
+    self.assertEqual(self.refusal("say grumpy " + self.tone("line.wav", 0.6)), 'unknown mood "grumpy"; known: ' + ",".join(moods))
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testASecondBodyOnTheSamePipeExits(self):
+    second = subprocess.run([bodyProgram, "--hidden", "--silent", "--pipe", self.body.pipe], capture_output=True, timeout=20)
+    self.assertEqual(second.returncode, 1)
+    self.assertEqual(second.stderr.decode().strip(), "galena: another Galena body already answers on this pipe")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testQuitEndsTheBodyCleanly(self):
+    self.assertEqual(self.body.close(), 0)
+    self.assertEqual(self.refusal("status"), f"Galena's body is not running (no pipe named {self.body.pipe})")
+
+
+class StillRender(unittest.TestCase):
+  def setUp(self):
+    self.folder = tempfile.TemporaryDirectory()
+    self.addCleanup(self.folder.cleanup)
+
+  def testRenderWritesAPNGOfTheCanvasAtTheDefaultScale(self):
+    path = os.path.join(self.folder.name, "pleased.png")
+    done = subprocess.run([bodyProgram, "--render", path, "--mood", "pleased"], capture_output=True, timeout=20)
+    self.assertEqual((done.returncode, done.stderr), (0, b""))
+    with open(path, "rb") as picture:
+      header = picture.read(24)
+    self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+    self.assertEqual(struct.unpack(">II", header[16:24]), (240, 264))
+
+  def testRenderInAnUnknownMoodWritesNothing(self):
+    path = os.path.join(self.folder.name, "grumpy.png")
+    done = subprocess.run([bodyProgram, "--render", path, "--mood", "grumpy"], capture_output=True, timeout=20)
+    self.assertEqual(done.returncode, 1)
+    self.assertEqual(done.stderr.decode().strip(), 'galena: unknown mood "grumpy"; known: ' + ",".join(moods))
+    self.assertFalse(os.path.exists(path))
+
+
+if __name__ == "__main__":
+  unittest.main()
