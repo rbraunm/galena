@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <vector>
 
+#include <dwrite.h>
 #include <wrl/client.h>
 
 #include "failure.h"
@@ -16,13 +18,24 @@ const D2D1_COLOR_F outlineColor = D2D1::ColorF(0x16130f);
 const D2D1_COLOR_F shellColor = D2D1::ColorF(0xf1ecdf);
 const D2D1_COLOR_F shadeColor = D2D1::ColorF(0xd8d0bd);
 const D2D1_COLOR_F shadowColor = D2D1::ColorF(0x000000);
+const D2D1_COLOR_F knobInkColor = D2D1::ColorF(0x4a4136);
+const D2D1_COLOR_F highlightColor = D2D1::ColorF(0xffffff);
+constexpr float pi = 3.14159265f;
 constexpr float faceLeft = 46.0f;
 constexpr float eyeX = 285.0f;
 constexpr float eyeY = 213.0f;
+constexpr float knobX = 341.0f;
+constexpr float knobY = 206.0f;
+constexpr float knobRadius = 15.0f;
 
 D2D1::Matrix3x2F headTransform(const Frame& frame) {
   return D2D1::Matrix3x2F::Rotation(frame.tiltDegrees, D2D1::Point2F(200.0f, 262.0f))
     * D2D1::Matrix3x2F::Translation(0.0f, frame.headDrop);
+}
+
+D2D1_POINT_2F onCanvas(const Frame& frame, float scale, D2D1_POINT_2F onHead) {
+  const auto place = headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
+  return place.TransformPoint(onHead);
 }
 
 struct Leg {
@@ -60,6 +73,20 @@ class Painter {
     useColor(fill, 1.0f);
     target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), radius, radius), brush.Get());
     outline(left, top, right, bottom, radius, outlineWidth);
+  }
+
+  void pill(const D2D1_RECT_F& area, const D2D1_COLOR_F& fill, const D2D1_COLOR_F& edge, float edgeWidth, float opacity) {
+    const float radius = (area.bottom - area.top) / 2.0f;
+    useColor(fill, opacity);
+    target->FillRoundedRectangle(D2D1::RoundedRect(area, radius, radius), brush.Get());
+    useColor(edge, opacity);
+    target->DrawRoundedRectangle(D2D1::RoundedRect(area, radius, radius), brush.Get(), edgeWidth);
+  }
+
+  void text(const std::wstring& words, const D2D1_RECT_F& area, IDWriteTextFormat* format, const D2D1_COLOR_F& color,
+      float opacity) {
+    useColor(color, opacity);
+    target->DrawTextW(words.c_str(), static_cast<UINT32>(words.size()), format, area, brush.Get());
   }
 
   void outline(float left, float top, float right, float bottom, float radius, float width) {
@@ -160,6 +187,27 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
   painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
 }
 
+// The knob turns through 270 degrees with 100, the voice as recorded, straight up at the tick.
+void drawKnob(Painter& painter, const Frame& frame) {
+  const D2D1_POINT_2F center = D2D1::Point2F(knobX, knobY);
+  painter.line({D2D1::Point2F(knobX, knobY - knobRadius - 7.5f), D2D1::Point2F(knobX, knobY - knobRadius - 4.0f)}, knobInkColor,
+    2.0f, 0.5f);
+  painter.ellipse(center, knobRadius + 3.5f, knobRadius + 3.5f, highlightColor, 0.55f * frame.knobShown);
+  painter.ellipse(center, knobRadius, knobRadius, knobInkColor);
+  painter.ellipse(center, knobRadius - 1.8f, knobRadius - 1.8f, shellColor);
+  const float turn = (static_cast<float>(frame.volume) - 100.0f) / 100.0f * 135.0f * pi / 180.0f;
+  const D2D1_POINT_2F direction = D2D1::Point2F(std::sin(turn), -std::cos(turn));
+  painter.line({D2D1::Point2F(knobX + direction.x * knobRadius * 0.25f, knobY + direction.y * knobRadius * 0.25f),
+    D2D1::Point2F(knobX + direction.x * knobRadius * 0.68f, knobY + direction.y * knobRadius * 0.68f)}, knobInkColor, 2.2f);
+}
+
+void drawVolumeNumber(Painter& painter, IDWriteTextFormat* numberFormat, const Frame& frame, D2D1_POINT_2F knob) {
+  const float left = knob.x + knobRadius + 6.0f;
+  const D2D1_RECT_F pill = D2D1::RectF(left, knob.y - 13.0f, left + 44.0f, knob.y + 13.0f);
+  painter.pill(pill, shellColor, knobInkColor, 1.8f, frame.knobShown);
+  painter.text(std::to_wstring(frame.volume), pill, numberFormat, outlineColor, frame.knobShown);
+}
+
 void drawEye(Painter& painter, const Frame& frame) {
   if (frame.powerButton) {
     drawPowerButton(painter, frame);
@@ -183,11 +231,15 @@ void drawEye(Painter& painter, const Frame& frame) {
 }
 
 D2D1_POINT_2F powerButtonPoint(const Frame& frame, float scale) {
-  const auto place = headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
-  return place.TransformPoint(D2D1::Point2F(eyeX, eyeY));
+  return onCanvas(frame, scale, D2D1::Point2F(eyeX, eyeY));
 }
 
-void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Frame& frame, float scale) {
+D2D1_POINT_2F knobPoint(const Frame& frame, float scale) {
+  return onCanvas(frame, scale, D2D1::Point2F(knobX, knobY));
+}
+
+void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, IDWriteTextFormat* numberFormat, const Frame& frame,
+    float scale) {
   Painter painter(factory, target);
   const auto ground = D2D1::Matrix3x2F::Scale(scale, scale);
   const auto world = D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * ground;
@@ -201,11 +253,19 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Frame
   drawLegs(painter, head, frame);
 
   target->SetTransform(head * world);
+  // A layered window lets clicks through wherever it is fully transparent, so the knob's reach is painted all but invisibly.
+  painter.ellipse(D2D1::Point2F(knobX, knobY), knobReach, knobReach, shadowColor, 2.0f / 255.0f);
   painter.box(78.0f, 244.0f, 322.0f, 276.0f, 13.0f, shellColor, 8.0f);
   painter.box(292.0f, 80.0f, 356.0f, 240.0f, 24.0f, shadeColor, 8.0f);
   painter.box(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, shellColor, 10.0f);
   drawMouth(painter, frame);
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
   drawEye(painter, frame);
+  drawKnob(painter, frame);
+
+  if (frame.knobShown > 0.0f) {
+    target->SetTransform(world);
+    drawVolumeNumber(painter, numberFormat, frame, head.TransformPoint(D2D1::Point2F(knobX, knobY)));
+  }
   target->SetTransform(D2D1::Matrix3x2F::Identity());
 }

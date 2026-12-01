@@ -112,6 +112,10 @@ class BodyCommands(unittest.TestCase):
     self.assertEqual(refused.returncode, 1)
     self.assertEqual(refused.stderr.decode().strip(), "galena: the place file does not hold two whole numbers")
 
+  def testAHiddenBodyGivenAnUnknownOptionStopsWithTheReasonOnItsErrorOutput(self):
+    refused = subprocess.run([bodyProgram, "--hidden", "--colour", "green"], capture_output=True, timeout=20)
+    self.assertEqual((refused.returncode, refused.stderr.decode().strip()), (1, "galena: unknown option: --colour"))
+
   def testMoveWithoutTwoWholeNumbersIsRefused(self):
     for words in ("move 12", "move 12 x", "move 1 2 3", "move"):
       self.assertEqual(self.refusal(words), "move takes two whole numbers, the left and top of the body on the desktop")
@@ -141,7 +145,7 @@ class StillRender(unittest.TestCase):
     with open(path, "rb") as picture:
       header = picture.read(24)
     self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
-    self.assertEqual(struct.unpack(">II", header[16:24]), (240, 264))
+    self.assertEqual(struct.unpack(">II", header[16:24]), (252, 264))
 
   def testRenderInAnUnknownMoodWritesNothing(self):
     path = os.path.join(self.folder.name, "grumpy.png")

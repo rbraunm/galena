@@ -43,6 +43,8 @@ struct Frame {
   float mouthCurve = 0.0f;
   float mouthLevel = 0.0f;
   bool powerButton = false;
+  int volume = 100;
+  float knobShown = 0.0f;
 };
 
 const MoodPose* findMood(std::string_view name);

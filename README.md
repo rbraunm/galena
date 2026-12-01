@@ -34,13 +34,15 @@ Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. 
 
 ## The session Galena keeps
 
-With a settings file, `galena.exe` keeps one Claude Code session alive. A shortcut to the installed `galena.exe` in the
-Startup folder (`shell:startup`) is all it takes to have both at sign-in.
+With a settings file that names a session, `galena.exe` keeps one Claude Code session alive. A shortcut to the
+installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes to have both at sign-in.
 
-`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, Galena is a body only.
+`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume` in it,
+Galena is a body only; any other key makes it keep a session, and then `home` is required.
 
 | Key | Is |
 |---|---|
+| `volume` | the loudness of Galena's voice, a whole number from 0 to 200; 100, the voice as recorded, when left out. The knob writes it |
 | `home` | the folder the session runs in; required |
 | `claude` | the `claude.exe` to run; found on the PATH when left out |
 | `name` | the session's name in claude.ai/code; `Galena` when left out |
@@ -119,6 +121,20 @@ $cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 right-click it for its menu. Clicks pass through the empty space around it, and it never takes the foreground. One body
 answers on a pipe; a second one started on the same pipe says so and exits.
 
+### Volume knob
+
+A small knob on the side of the head sets the loudness of Galena's voice alone, apart from the system's volume and
+every other program's. Drag it up to turn it up and down to turn it down (one step a pixel), or turn the mouse wheel
+over it (five steps a notch; Windows passes the wheel to a window it does not focus only while **Scroll inactive
+windows when hovering over them** is on). Its pointer is straight up at 100 and turns 135 degrees either way to 0 and
+200; while the pointer is over the knob, while it turns and for a moment after, the number shows beside it.
+
+The volume is kept as `volume` in the settings file, written when a turn ends. 100 plays the recording unchanged; the
+gain is the square of the share of 100 (50 is a quarter of the amplitude, 12 dB down; 0 is silence; 200 is four
+times, 12 dB up). Recordings already peak close to full scale, so above 100 a limiter holds every sample under it: the
+gain dips over the 2 ms before a peak to what the peak allows and comes back over 80 ms, so a boosted line is louder
+and more even rather than clipped. A turn while a line is playing is heard within a fifth of a second.
+
 | Option | Does |
 |---|---|
 | `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
@@ -128,7 +144,11 @@ answers on a pipe; a second one started on the same pipe says so and exits.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned |
+| `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
+
+A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
+shows it in a message box as well.
 
 ### Commands
 
@@ -146,6 +166,8 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
 | `stop` | `ok` | cuts off the line and drops the queue |
+| `volume` | `ok <0-200>` | the voice's volume, as the knob shows it |
+| `volume <0-200>` | `ok` | turns the knob to that volume and keeps it in the settings file |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

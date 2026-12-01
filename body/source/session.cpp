@@ -43,25 +43,6 @@ constexpr NumberSetting numberSettings[] = {
   {"loginCheckSeconds", &SessionSettings::loginCheckSeconds},
 };
 
-std::optional<std::string> readText(const std::filesystem::path& path) {
-  std::ifstream file(path, std::ios::binary);
-  if (!file) {
-    return std::nullopt;
-  }
-  std::ostringstream text;
-  text << file.rdbuf();
-  return text.str();
-}
-
-std::string trimmed(const std::string& text) {
-  const char* const blanks = " \t\r\n";
-  const size_t first = text.find_first_not_of(blanks);
-  if (first == std::string::npos) {
-    return {};
-  }
-  return text.substr(first, text.find_last_not_of(blanks) - first + 1);
-}
-
 int wholeNumber(const std::string& key, const std::string& value) {
   size_t used = 0;
   int number = -1;
@@ -96,28 +77,9 @@ void removeFile(const std::filesystem::path& path) {
 
 }
 
-std::optional<SessionSettings> readSessionSettings(const std::filesystem::path& path) {
-  std::optional<std::string> text = readText(path);
-  if (!text) {
-    return std::nullopt;
-  }
-  if (text->rfind("\xEF\xBB\xBF", 0) == 0) {
-    text->erase(0, 3);
-  }
+SessionSettings sessionSettings(const std::vector<SettingsEntry>& entries) {
   SessionSettings settings;
-  std::istringstream lines(*text);
-  std::string line;
-  while (std::getline(lines, line)) {
-    line = trimmed(line);
-    if (line.empty()) {
-      continue;
-    }
-    const size_t equals = line.find("=");
-    if (equals == std::string::npos) {
-      throw std::runtime_error("a settings line is not key=value: " + line);
-    }
-    const std::string key = trimmed(line.substr(0, equals));
-    const std::string value = trimmed(line.substr(equals + 1));
+  for (const auto& [key, value] : entries) {
     bool known = true;
     if (key == "home") {
       settings.home = widen(value);

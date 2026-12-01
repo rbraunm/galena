@@ -1,5 +1,7 @@
 #include "text.h"
 
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
 
 #include <windows.h>
@@ -25,4 +27,23 @@ std::wstring widen(const std::string& bytes) {
   std::wstring text(static_cast<size_t>(length), 0);
   MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes.data(), static_cast<int>(bytes.size()), text.data(), length);
   return text;
+}
+
+std::optional<std::string> readText(const std::filesystem::path& path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file) {
+    return std::nullopt;
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  return text.str();
+}
+
+std::string trimmed(const std::string& text) {
+  const char* const blanks = " \t\r\n";
+  const size_t first = text.find_first_not_of(blanks);
+  if (first == std::string::npos) {
+    return {};
+  }
+  return text.substr(first, text.find_last_not_of(blanks) - first + 1);
 }

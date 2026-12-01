@@ -4,6 +4,7 @@
 
 #include <windows.h>
 #include <d2d1.h>
+#include <dwrite.h>
 #include <wincodec.h>
 #include <wrl/client.h>
 
@@ -27,6 +28,7 @@ class Surface {
   Microsoft::WRL::ComPtr<ID2D1Factory> factory;
   Microsoft::WRL::ComPtr<IWICBitmap> bitmap;
   Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
+  Microsoft::WRL::ComPtr<IDWriteTextFormat> numberFormat;
   HDC memoryDC = nullptr;
   HBITMAP section = nullptr;
   HGDIOBJ replaced = nullptr;

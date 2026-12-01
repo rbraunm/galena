@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -20,6 +21,7 @@
 #include "place.h"
 #include "pose.h"
 #include "session.h"
+#include "settings.h"
 #include "speech.h"
 #include "surface.h"
 #include "text.h"
@@ -29,6 +31,9 @@ namespace {
 constexpr UINT_PTR frameTimer = 1;
 constexpr UINT quitMenuItem = 1;
 constexpr UINT loginMenuItem = 2;
+constexpr int volumePerWheelNotch = 5;
+constexpr float volumePerDragPixel = 1.0f;
+constexpr float knobLingerSeconds = 1.2f;
 const wchar_t* const windowClassName = L"galenaBody";
 
 struct Options {
@@ -46,6 +51,10 @@ struct Options {
   bool renderButton = false;
   float renderLevel = 0.0f;
   float renderSeconds = 0.0f;
+  int volume = recordedVolume;
+  bool renderTurning = false;
+  std::wstring mixPath;
+  std::wstring mixInto;
 };
 
 float numberOption(const std::wstring& name, const std::wstring& value, float lowest, float highest) {
@@ -62,12 +71,25 @@ float numberOption(const std::wstring& name, const std::wstring& value, float lo
   return number;
 }
 
-Options parseOptions() {
+std::vector<std::wstring> commandLine() {
   int count = 0;
-  LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
-  if (arguments == nullptr) {
+  LPWSTR* words = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (words == nullptr) {
     throw windowsFailure("read the command line");
   }
+  std::vector<std::wstring> arguments(words, words + count);
+  LocalFree(words);
+  return arguments;
+}
+
+// A run that shows no window (hidden, or writing a picture or a recording) reports a failure on its error output only.
+bool showsFailures(const std::vector<std::wstring>& arguments) {
+  return std::none_of(arguments.begin(), arguments.end(),
+    [](const std::wstring& word) { return word == L"--hidden" || word == L"--render" || word == L"--mix"; });
+}
+
+Options parseOptions(const std::vector<std::wstring>& arguments) {
+  const int count = static_cast<int>(arguments.size());
   Options options;
   for (int index = 1; index < count; ++index) {
     const std::wstring name = arguments[index];
@@ -89,6 +111,10 @@ Options parseOptions() {
     }
     if (name == L"--button") {
       options.renderButton = true;
+      continue;
+    }
+    if (name == L"--turning") {
+      options.renderTurning = true;
       continue;
     }
     if (index + 1 >= count) {
@@ -113,11 +139,16 @@ Options parseOptions() {
       options.renderLevel = numberOption(name, value, 0.0f, 1.0f);
     } else if (name == L"--seconds") {
       options.renderSeconds = numberOption(name, value, 0.0f, 86400.0f);
+    } else if (name == L"--volume") {
+      options.volume = volumeNumber("--volume", narrow(value));
+    } else if (name == L"--mix") {
+      options.mixPath = value;
+    } else if (name == L"--into") {
+      options.mixInto = value;
     } else {
       throw std::runtime_error("unknown option: " + narrow(name));
     }
   }
-  LocalFree(arguments);
   return options;
 }
 
@@ -163,13 +194,17 @@ class Body {
   Body(const Options& chosen, HINSTANCE instance)
     : options(chosen), pixelScale(chosen.scale * static_cast<float>(GetDpiForSystem()) / 96.0f),
       width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)), surface(width, height),
-      restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood), player(chosen.silent) {
+      restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood),
+      player(chosen.silent, recordedVolume) {
     if (options.placePath.empty()) {
       options.placePath = (localFolder() / L"place.txt").wstring();
     }
     if (options.settingsPath.empty()) {
       options.settingsPath = (localFolder() / L"settings.txt").wstring();
     }
+    settings = readSettings(options.settingsPath);
+    volume = settings.volume;
+    player.setVolume(volume);
     WNDCLASSEXW windowClass{};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.lpfnWndProc = route;
@@ -192,9 +227,9 @@ class Body {
   }
 
   int run() {
-    const std::optional<SessionSettings> settings = readSessionSettings(options.settingsPath);
-    if (options.diagnostic && !settings) {
-      throw std::runtime_error("there is no session to show: " + narrow(options.settingsPath) + " does not exist");
+    const std::optional<SessionSettings>& session = settings.session;
+    if (options.diagnostic && !session) {
+      throw std::runtime_error("there is no session to show: " + narrow(options.settingsPath) + " names no session");
     }
     const HANDLE pipe = createCommandPipe(options.pipeName);
     std::thread(serveCommands, pipe, window).detach();
@@ -206,10 +241,10 @@ class Body {
     if (SetTimer(window, frameTimer, 16, nullptr) == 0) {
       throw windowsFailure("start the frame timer");
     }
-    if (settings) {
-      journal.emplace(settings->state / L"logs");
-      journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(settings->home.wstring()));
-      keeper = std::make_unique<SessionKeeper>(*settings, options.diagnostic, window, *journal);
+    if (session) {
+      journal.emplace(session->state / L"logs");
+      journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(session->home.wstring()));
+      keeper = std::make_unique<SessionKeeper>(*session, options.diagnostic, window, *journal);
     }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
@@ -263,25 +298,65 @@ class Body {
         tick();
         return 0;
       case WM_LBUTTONDOWN: {
-        if (onPowerButton(lParam)) {
-          pressing = true;
-          SetCapture(target);
-          return 0;
-        }
         POINT cursor{};
         GetCursorPos(&cursor);
-        grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
-        dragging = true;
+        if (onPowerButton(lParam)) {
+          pressing = true;
+        } else if (onKnob(lParam)) {
+          turning = true;
+          turnStartY = cursor.y;
+          turnStartVolume = volume;
+        } else {
+          grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
+          dragging = true;
+        }
         SetCapture(target);
         return 0;
       }
-      case WM_MOUSEMOVE:
+      case WM_MOUSEMOVE: {
+        POINT cursor{};
+        GetCursorPos(&cursor);
         if (dragging) {
-          POINT cursor{};
-          GetCursorPos(&cursor);
           position = POINT{cursor.x - grabOffset.x, cursor.y - grabOffset.y};
         }
+        if (turning) {
+          const float turned = static_cast<float>(turnStartY - cursor.y) * volumePerDragPixel;
+          setVolume(std::clamp(turnStartVolume + static_cast<int>(std::lround(turned)), 0, loudestVolume));
+        }
+        if (!watchingLeave) {
+          TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, target, 0};
+          watchingLeave = TrackMouseEvent(&leave) != 0;
+        }
+        overKnob = onKnob(lParam);
         return 0;
+      }
+      case WM_MOUSELEAVE:
+        watchingLeave = false;
+        overKnob = false;
+        return 0;
+      case WM_MOUSEWHEEL: {
+        const POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        if (!onKnob(MAKELPARAM(screen.x - position.x, screen.y - position.y))) {
+          return DefWindowProcW(target, message, wParam, lParam);
+        }
+        wheelTurn += GET_WHEEL_DELTA_WPARAM(wParam);
+        const int notches = wheelTurn / WHEEL_DELTA;
+        wheelTurn -= notches * WHEEL_DELTA;
+        if (notches != 0) {
+          setVolume(std::clamp(volume + notches * volumePerWheelNotch, 0, loudestVolume));
+          keepTurnedVolume();
+        }
+        return 0;
+      }
+      case WM_SETCURSOR: {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (LOWORD(lParam) == HTCLIENT && (turning || onKnob(MAKELPARAM(cursor.x - position.x, cursor.y - position.y)))) {
+          SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+          return TRUE;
+        }
+        return DefWindowProcW(target, message, wParam, lParam);
+      }
       case WM_LBUTTONUP:
         if (dragging) {
           writePlace(options.placePath, position);
@@ -292,6 +367,10 @@ class Body {
         ReleaseCapture();
         return 0;
       case WM_CAPTURECHANGED:
+        if (turning) {
+          turning = false;
+          keepTurnedVolume();
+        }
         dragging = false;
         pressing = false;
         return 0;
@@ -328,6 +407,36 @@ class Body {
     const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
     const float reach = powerButtonReach * pixelScale;
     return wantsPress && keeper && x * x + y * y <= reach * reach;
+  }
+
+  bool onKnob(LPARAM clientPoint) const {
+    const float x = static_cast<float>(static_cast<short>(LOWORD(clientPoint))) - knobAt.x;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - knobAt.y;
+    const float reach = knobReach * pixelScale;
+    return x * x + y * y <= reach * reach;
+  }
+
+  void setVolume(int next) {
+    volume = next;
+    player.setVolume(volume);
+    lastKnobChange = std::chrono::steady_clock::now();
+  }
+
+  void keepTurnedVolume() {
+    try {
+      keepVolume(options.settingsPath, volume);
+    } catch (const std::exception& error) {
+      failBody(std::string("the volume could not be kept: ") + error.what());
+    }
+  }
+
+  void failBody(const std::string& reason) {
+    std::fprintf(stderr, "galena: %s\n", reason.c_str());
+    if (journal) {
+      journal->write("ERROR", reason);
+    }
+    exitCode = 1;
+    DestroyWindow(window);
   }
 
   bool onAScreen(POINT place) const {
@@ -425,6 +534,15 @@ class Body {
       }
       return "ok " + std::to_string(milliseconds);
     }
+    if (verb == "volume") {
+      if (rest.empty()) {
+        return "ok " + std::to_string(volume);
+      }
+      const int next = volumeNumber("volume", rest);
+      keepVolume(options.settingsPath, next);
+      setVolume(next);
+      return "ok";
+    }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
     }
@@ -470,6 +588,9 @@ class Body {
         player.stop();
         speaking = false;
       }
+      if (const std::optional<std::string> failure = player.takeFailure()) {
+        std::fprintf(stderr, "galena: a line was cut short: %s\n", failure->c_str());
+      }
       if (!speaking && !queue.empty()) {
         try {
           startNextUtterance();
@@ -484,7 +605,13 @@ class Body {
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
       frame.powerButton = wantsPress;
+      const bool knobWanted = overKnob || turning
+        || std::chrono::duration<float>(now - lastKnobChange).count() < knobLingerSeconds;
+      knobShown = knobWanted ? std::min(1.0f, knobShown + elapsed * 8.0f) : std::max(0.0f, knobShown - elapsed * 3.0f);
+      frame.volume = volume;
+      frame.knobShown = knobShown;
       buttonPoint = powerButtonPoint(frame, pixelScale);
+      knobAt = knobPoint(frame, pixelScale);
       surface.draw(frame, pixelScale);
       if (!options.hidden) {
         surface.present(window, position);
@@ -510,7 +637,18 @@ class Body {
   bool dragging = false;
   bool pressing = false;
   bool wantsPress = false;
+  bool turning = false;
+  bool overKnob = false;
+  bool watchingLeave = false;
+  int volume = recordedVolume;
+  int turnStartVolume = recordedVolume;
+  long turnStartY = 0;
+  int wheelTurn = 0;
+  float knobShown = 0.0f;
+  std::chrono::steady_clock::time_point lastKnobChange;
   D2D1_POINT_2F buttonPoint{};
+  D2D1_POINT_2F knobAt{};
+  Settings settings;
   HWND window = nullptr;
   POINT position{};
   POINT grabOffset{};
@@ -526,8 +664,17 @@ void renderStill(const Options& options) {
   Frame frame = stillFrame(mood, options.renderSeconds, options.renderLevel);
   frame.link = &requireLink(options.renderLink);
   frame.powerButton = options.renderButton;
+  frame.volume = options.volume;
+  frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
+}
+
+void mixRecording(const Options& options) {
+  if (options.mixInto.empty()) {
+    throw std::runtime_error("--mix takes --into <file.wav>, where the mixed recording goes");
+  }
+  saveRecording(options.mixInto, voiced(loadRecording(options.mixPath), options.volume));
 }
 
 }
@@ -535,8 +682,13 @@ void renderStill(const Options& options) {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   bool showFailure = true;
   try {
-    const Options options = parseOptions();
-    showFailure = !options.hidden && options.renderPath.empty();
+    const std::vector<std::wstring> arguments = commandLine();
+    showFailure = showsFailures(arguments);
+    const Options options = parseOptions(arguments);
+    if (!options.mixPath.empty()) {
+      mixRecording(options);
+      return 0;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED), "start COM");
     if (!options.renderPath.empty()) {

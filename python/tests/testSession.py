@@ -275,7 +275,17 @@ class KeptSession(unittest.TestCase):
 
   def testDiagnosticWithNoSettingsIsRefused(self):
     self.assertEqual(self.refusedStart("--diagnostic"),
-      (1, f"galena: there is no session to show: {self.path('settings.txt')} does not exist"))
+      (1, f"galena: there is no session to show: {self.path('settings.txt')} names no session"))
+
+  def testSettingsWithoutAVolumePlayAtOneHundredAndTurningItKeepsTheSessionLines(self):
+    self.pin("env_first")
+    running = self.startBody()
+    self.assertEqual(running.within(20, "link", "ready"), "ready")
+    self.assertEqual(running.send("volume"), "100")
+    self.assertEqual(running.send("volume 70"), "")
+    with open(self.path("settings.txt"), encoding="utf-8", newline="") as settingsFile:
+      self.assertEqual(settingsFile.read(), "".join(f"{key}={value}\r\n" for key, value in self.settings.items()) + "volume=70\r\n")
+    self.assertEqual(running.send("link"), "ready")
 
 
 class NoSession(unittest.TestCase):

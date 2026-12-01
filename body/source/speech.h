@@ -1,7 +1,12 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <windows.h>
@@ -16,11 +21,27 @@ struct Recording {
   }
 };
 
+inline constexpr int recordedVolume = 100;
+inline constexpr int loudestVolume = 200;
+
 Recording loadRecording(const std::wstring& path);
+void saveRecording(const std::wstring& path, const Recording& recording);
+
+// Galena's own loudness: 100 leaves the recording as it is, lower is quieter down to silence at 0, higher is louder up to
+// four times at 200, held under full scale by a limiter.
+class Voicing {
+ public:
+  void render(const Recording& recording, size_t first, size_t count, int volume, int16_t* out);
+
+ private:
+  double envelope = 1.0;
+};
+
+Recording voiced(const Recording& recording, int volume);
 
 class SpeechPlayer {
  public:
-  explicit SpeechPlayer(bool silent);
+  SpeechPlayer(bool silent, int volume);
   ~SpeechPlayer();
   SpeechPlayer(const SpeechPlayer&) = delete;
   SpeechPlayer& operator=(const SpeechPlayer&) = delete;
@@ -29,11 +50,30 @@ class SpeechPlayer {
   void stop();
   bool playing() const;
   float level() const;
+  void setVolume(int next);
+  std::optional<std::string> takeFailure();
 
  private:
+  struct Block {
+    WAVEHDR header{};
+    std::vector<int16_t> samples;
+    bool queued = false;
+  };
+
+  void serve();
+  void feed();
+  void close();
+
   bool silent;
+  std::atomic<int> volume;
   Recording recording;
-  std::vector<int16_t> silence;
+  Voicing voicing;
+  size_t fed = 0;
+  std::array<Block, 4> blocks;
   HWAVEOUT device = nullptr;
-  WAVEHDR header{};
+  HANDLE blockDone;
+  std::atomic<bool> ending{false};
+  std::optional<std::string> failure;
+  mutable std::mutex lock;
+  std::thread feeder;
 };
