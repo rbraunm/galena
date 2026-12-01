@@ -7,6 +7,8 @@
 #include <iterator>
 #include <stdexcept>
 
+#include <wrl/implements.h>
+
 #include "failure.h"
 #include "text.h"
 
@@ -17,6 +19,8 @@ constexpr DWORD blocksPerSecond = 20;
 constexpr DWORD limiterLookaheadMilliseconds = 2;
 constexpr double limiterReleaseMilliseconds = 80.0;
 constexpr double fullScale = 32767.0;
+constexpr DWORD moveRetryMilliseconds = 250;
+constexpr std::chrono::seconds moveLimit{5};
 
 uint32_t readNumber(const std::vector<char>& bytes, size_t offset, size_t width) {
   uint32_t value = 0;
@@ -155,15 +159,54 @@ Recording voiced(const Recording& recording, int volume) {
   return result;
 }
 
+// Windows calls this on a thread of its own, where the audio output must not be touched: it only wakes the feeder.
+class SpeechPlayer::OutputWatch : public Microsoft::WRL::RuntimeClass<
+    Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>, IMMNotificationClient> {
+ public:
+  explicit OutputWatch(SpeechPlayer& watched) : player(watched) {}
+
+  IFACEMETHODIMP OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR) override {
+    if (flow == eRender && role == eConsole) {
+      player.outputChanged = true;
+      SetEvent(player.blockDone);
+    }
+    return S_OK;
+  }
+
+  IFACEMETHODIMP OnDeviceAdded(LPCWSTR) override {
+    return S_OK;
+  }
+
+  IFACEMETHODIMP OnDeviceRemoved(LPCWSTR) override {
+    return S_OK;
+  }
+
+  IFACEMETHODIMP OnDeviceStateChanged(LPCWSTR, DWORD) override {
+    return S_OK;
+  }
+
+  IFACEMETHODIMP OnPropertyValueChanged(LPCWSTR, const PROPERTYKEY) override {
+    return S_OK;
+  }
+
+ private:
+  SpeechPlayer& player;
+};
+
 SpeechPlayer::SpeechPlayer(bool playSilence, int startVolume)
   : silent(playSilence), volume(startVolume), blockDone(CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
   if (blockDone == nullptr) {
     throw windowsFailure("create the audio output's event");
   }
+  check(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&outputs)),
+    "list the audio outputs");
+  watch = Microsoft::WRL::Make<OutputWatch>(*this);
+  check(outputs->RegisterEndpointNotificationCallback(watch.Get()), "watch for a change of audio output");
   feeder = std::thread(&SpeechPlayer::serve, this);
 }
 
 SpeechPlayer::~SpeechPlayer() {
+  outputs->UnregisterEndpointNotificationCallback(watch.Get());
   stop();
   ending = true;
   SetEvent(blockDone);
@@ -175,6 +218,27 @@ void SpeechPlayer::start(Recording next) {
   std::lock_guard guard(lock);
   close();
   recording = std::move(next);
+  for (Block& block : blocks) {
+    block.samples.resize(recording.samplesPerSecond / blocksPerSecond);
+  }
+  const MMRESULT opened = open();
+  if (opened != MMSYSERR_NOERROR) {
+    recording = {};
+    throw std::runtime_error("no audio output accepted the recording (waveOutOpen " + std::to_string(opened) + ")");
+  }
+  feed();
+  if (lost) {
+    close();
+    throw std::runtime_error("the audio output refused the recording");
+  }
+}
+
+void SpeechPlayer::stop() {
+  std::lock_guard guard(lock);
+  close();
+}
+
+MMRESULT SpeechPlayer::open() {
   voicing = Voicing();
   WAVEFORMATEX format{};
   format.wFormatTag = WAVE_FORMAT_PCM;
@@ -186,27 +250,37 @@ void SpeechPlayer::start(Recording next) {
   const MMRESULT opened = waveOutOpen(&device, WAVE_MAPPER, &format, reinterpret_cast<DWORD_PTR>(blockDone), 0, CALLBACK_EVENT);
   if (opened != MMSYSERR_NOERROR) {
     device = nullptr;
-    recording = {};
-    throw std::runtime_error("no audio output accepted the recording (waveOutOpen " + std::to_string(opened) + ")");
   }
-  for (Block& block : blocks) {
-    block.samples.resize(recording.samplesPerSecond / blocksPerSecond);
+  return opened;
+}
+
+void SpeechPlayer::lose() {
+  if (!lost) {
+    lost = true;
+    lostAt = std::chrono::steady_clock::now();
   }
-  feed();
-  if (failure) {
-    const std::string reason = *failure;
-    failure.reset();
+}
+
+// A switch can leave a moment with no output to open, so opening is tried again until the limit.
+void SpeechPlayer::move() {
+  if (!lost) {
+    heard();
+    lose();
+  }
+  closeDevice();
+  const MMRESULT opened = open();
+  if (opened == MMSYSERR_NOERROR) {
+    lost = false;
+    origin = reached;
+    fed = reached;
+    feed();
+  } else if (std::chrono::steady_clock::now() - lostAt >= moveLimit) {
+    failure = "no audio output took the line over (waveOutOpen " + std::to_string(opened) + ")";
     close();
-    throw std::runtime_error(reason);
   }
 }
 
-void SpeechPlayer::stop() {
-  std::lock_guard guard(lock);
-  close();
-}
-
-void SpeechPlayer::close() {
+void SpeechPlayer::closeDevice() {
   if (device == nullptr) {
     return;
   }
@@ -219,8 +293,15 @@ void SpeechPlayer::close() {
   }
   waveOutClose(device);
   device = nullptr;
+}
+
+void SpeechPlayer::close() {
+  closeDevice();
   recording = {};
   fed = 0;
+  origin = 0;
+  reached = 0;
+  lost = false;
 }
 
 // Blocks are made as they are queued, a few ahead of the device, so a new volume is heard within that much sound.
@@ -253,8 +334,7 @@ void SpeechPlayer::feed() {
       }
     }
     if (written != MMSYSERR_NOERROR) {
-      failure = "the audio output refused the recording (error " + std::to_string(written) + ")";
-      fed = recording.samples.size();
+      lose();
       return;
     }
     block.queued = true;
@@ -263,24 +343,31 @@ void SpeechPlayer::feed() {
 }
 
 void SpeechPlayer::serve() {
+  DWORD wait = INFINITE;
   while (true) {
-    WaitForSingleObject(blockDone, INFINITE);
+    WaitForSingleObject(blockDone, wait);
     if (ending) {
       return;
     }
     std::lock_guard guard(lock);
-    if (device != nullptr) {
-      feed();
+    const bool changed = outputChanged.exchange(false);
+    if (!recording.samples.empty()) {
+      if (changed || lost) {
+        move();
+      } else {
+        feed();
+      }
     }
+    wait = lost ? moveRetryMilliseconds : INFINITE;
   }
 }
 
 bool SpeechPlayer::playing() const {
   std::lock_guard guard(lock);
-  if (device == nullptr) {
+  if (recording.samples.empty()) {
     return false;
   }
-  if (fed < recording.samples.size()) {
+  if (lost || fed < recording.samples.size()) {
     return true;
   }
   return std::any_of(blocks.begin(), blocks.end(),
@@ -298,12 +385,14 @@ std::optional<std::string> SpeechPlayer::takeFailure() {
   return taken;
 }
 
-float SpeechPlayer::level() const {
-  std::lock_guard guard(lock);
+// How far into the recording has been heard. A device that cannot say is lost, and the feeder moves the line.
+size_t SpeechPlayer::heard() {
   MMTIME time{};
   time.wType = TIME_SAMPLES;
   if (waveOutGetPosition(device, &time, sizeof(time)) != MMSYSERR_NOERROR) {
-    throw std::runtime_error("the audio output did not report its position");
+    lose();
+    SetEvent(blockDone);
+    return reached;
   }
   size_t position = 0;
   if (time.wType == TIME_SAMPLES) {
@@ -313,7 +402,16 @@ float SpeechPlayer::level() const {
   } else {
     throw std::runtime_error("the audio output reports its position in a unit the mouth cannot follow");
   }
-  const size_t first = std::min(position, recording.samples.size());
+  reached = std::min(origin + position, recording.samples.size());
+  return reached;
+}
+
+float SpeechPlayer::level() {
+  std::lock_guard guard(lock);
+  if (device == nullptr || lost) {
+    return 0.0f;
+  }
+  const size_t first = heard();
   const size_t last = std::min(first + recording.samplesPerSecond / 40, recording.samples.size());
   if (first == last) {
     return 0.0f;
@@ -326,4 +424,3 @@ float SpeechPlayer::level() const {
   const double loudness = std::sqrt(squares / static_cast<double>(last - first));
   return static_cast<float>(std::min(1.0, loudness * 5.5));
 }
-

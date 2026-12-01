@@ -150,6 +150,9 @@ and more even rather than clipped. A turn while a line is playing is heard withi
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
 shows it in a message box as well.
 
+Lines play on the default audio output. When that changes in the middle of a line, or the device goes away, the line
+moves to the new default and carries on from where it was.
+
 ### Commands
 
 The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers each with one line, `ok` (and a value) or

@@ -430,6 +430,13 @@ class Body {
     }
   }
 
+  void warn(const std::string& reason) {
+    std::fprintf(stderr, "galena: %s\n", reason.c_str());
+    if (journal) {
+      journal->write("WARN", reason);
+    }
+  }
+
   void failBody(const std::string& reason) {
     std::fprintf(stderr, "galena: %s\n", reason.c_str());
     if (journal) {
@@ -589,13 +596,13 @@ class Body {
         speaking = false;
       }
       if (const std::optional<std::string> failure = player.takeFailure()) {
-        std::fprintf(stderr, "galena: a line was cut short: %s\n", failure->c_str());
+        warn("a line was cut short: " + *failure);
       }
       if (!speaking && !queue.empty()) {
         try {
           startNextUtterance();
         } catch (const std::exception& error) {
-          std::fprintf(stderr, "galena: a queued line was dropped: %s\n", error.what());
+          warn(std::string("a queued line was dropped: ") + error.what());
         }
       }
       if (!speaking) {
@@ -617,9 +624,7 @@ class Body {
         surface.present(window, position);
       }
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "galena: %s\n", error.what());
-      exitCode = 1;
-      DestroyWindow(window);
+      failBody(error.what());
     }
   }
 
