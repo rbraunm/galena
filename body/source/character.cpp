@@ -34,6 +34,9 @@ constexpr float ledRing = 0.75f;
 constexpr float unknownRadius = 3.67f;
 constexpr float unknownRing = 1.0f;
 constexpr float glowGain = 1.6f;
+constexpr float pinGap = 1.3f;
+constexpr float pinWidth = 0.7f;
+constexpr float pinOpacity = 0.75f;
 constexpr D2D1_RECT_F usagePanel = {325.0f, 84.0f, 360.0f, 184.0f};
 const D2D1_COLOR_F calmLight = D2D1::ColorF(0x64b9ff);
 const D2D1_COLOR_F amberLight = D2D1::ColorF(0xffb61c);
@@ -124,8 +127,8 @@ class Painter {
     target->FillEllipse(D2D1::Ellipse(center, radiusX, radiusY), brush.Get());
   }
 
-  void ring(D2D1_POINT_2F center, float radius, const D2D1_COLOR_F& color, float width) {
-    useColor(color, 1.0f);
+  void ring(D2D1_POINT_2F center, float radius, const D2D1_COLOR_F& color, float width, float opacity = 1.0f) {
+    useColor(color, opacity);
     target->DrawEllipse(D2D1::Ellipse(center, radius, radius), brush.Get(), width);
   }
 
@@ -312,6 +315,12 @@ void drawVolumeNumber(Painter& painter, IDWriteTextFormat* numberFormat, const F
   painter.text(std::to_wstring(frame.volume), pill, numberFormat, outlineColor, frame.knobShown);
 }
 
+void drawPinMark(Painter& painter, const UsageLight& usage, float lightRadius) {
+  if (usage.pinned) {
+    painter.ring(D2D1::Point2F(ledX, ledY), lightRadius + pinGap, knobInkColor, pinWidth, pinOpacity * usage.shown);
+  }
+}
+
 // Only the glow, the bloom and the core's whiteness follow the ebb's brightness; the hue holds.
 void drawUsageLight(Painter& painter, const Frame& frame) {
   const UsageLight& usage = frame.usage;
@@ -320,6 +329,7 @@ void drawUsageLight(Painter& painter, const Frame& frame) {
   }
   const D2D1_POINT_2F center = D2D1::Point2F(ledX, ledY);
   if (!usage.percent) {
+    drawPinMark(painter, usage, unknownRadius);
     painter.ellipse(center, unknownRadius, unknownRadius, outlineColor, usage.shown);
     painter.ellipse(center, unknownRadius - unknownRing, unknownRadius - unknownRing, shellColor, usage.shown);
     return;
@@ -331,6 +341,7 @@ void drawUsageLight(Painter& painter, const Frame& frame) {
     painter.glow(center, ledRadius * 1.6f, 6.5f * (0.85f + 0.15f * brightness), 0.75f * glowGain * brightness, light, lit);
     painter.glow(center, ledRadius * 1.1f, 2.4f, glowGain * brightness, light, lit);
   }
+  drawPinMark(painter, usage, ledRadius);
   painter.ellipse(center, ledRadius, ledRadius, outlineColor, usage.shown);
   const float core = ledRadius - ledRing;
   if (usage.lit < 1.0f) {

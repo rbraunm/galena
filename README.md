@@ -149,8 +149,10 @@ never changing its colour. It holds still at its mean brightness under reduced m
 Galena is dormant. An unknown usage shows nothing at rest.
 
 Pointing at the side panel above the knob lights the LED and shows `Week n%` beside it (`Week n/a` when the usage is
-not known). A click there pins it, with a darker edge; a second click unpins it, and it fades once the pointer leaves.
-A press that moves past Windows' drag threshold moves the body as anywhere else, and is not a click.
+not known, the LED then a hollow ring); the words show only while the pointer is there, in every state, and fade
+300 ms after it leaves. A click there pins the light: it stays showing and lit, a faint ring around it marks it
+pinned, and its words take a darker edge while pointed at. A second click unpins it. A press that moves past Windows'
+drag threshold moves the body as anywhere else, and is not a click.
 
 The body does not find the usage itself; a client sends it with the `usage` command, and a value not sent again within
 `usageHoldSeconds` becomes unknown, so a client that has stopped leaves no stale number. The usage is not kept in the
@@ -183,7 +185,7 @@ settings file. It comes from Claude Code:
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usage <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usage` sets the usage light (unknown by default), `--hover` shows it as under the pointer, `--pinned` as pinned; `--seconds` is also where the light is in its breath |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usage <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usage` sets the usage light (unknown by default), `--hover` shows it as under the pointer, with its words, `--pinned` as pinned; `--seconds` is also where the light is in its breath |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other

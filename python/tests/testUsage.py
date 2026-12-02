@@ -52,6 +52,8 @@ core = onLED(2, 1)
 glowBeside = onLED(6 * scale, 0)
 insidePill = (366 * scale, ledCenter[1])
 pillLeftEdge = (362 * scale - 1, ledCenter[1])
+pinMarkOnLight = onLED(8, 0)
+pinMarkOnRing = onLED(9, 0)
 
 
 class Folder(unittest.TestCase):
@@ -177,19 +179,20 @@ class RenderedUsage(Folder):
     self.assertEqual(picture.pixel(*glowBeside), shadeColor)
     self.assertEqual(picture.pixel(*insidePill), transparent)
 
-  def testACalmUsageHoveredLightsBlueWithItsPill(self):
-    picture = self.render("--usage", "42", "--hover")
-    self.assertLitIn(picture, "calm")
-    self.assertEqual(picture.pixel(*insidePill), shellColor)
-    self.assertEqual(picture.pixel(*pillLeftEdge), knobInkColor)
+  def testHoverShowsThePillInEveryState(self):
+    for value, band in (("42", "calm"), ("82", "amber"), ("94", "red")):
+      picture = self.render("--usage", value, "--hover")
+      self.assertLitIn(picture, band)
+      self.assertEqual(picture.pixel(*insidePill), shellColor, value)
+      self.assertEqual(picture.pixel(*pillLeftEdge), knobInkColor, value)
+    self.assertEqual(self.render("--usage", "unknown", "--hover").pixel(*insidePill), shellColor)
 
-  def testAnAmberUsageLightsAtRestWithoutAPill(self):
-    picture = self.render("--usage", "82")
-    self.assertLitIn(picture, "amber")
-    self.assertEqual(picture.pixel(*insidePill), transparent)
-
-  def testARedUsageLightsAtRest(self):
-    self.assertLitIn(self.render("--usage", "94"), "red")
+  def testAnAlertLightsWithoutAPillUntilHovered(self):
+    for value, band in (("82", "amber"), ("94", "red")):
+      picture = self.render("--usage", value)
+      self.assertLitIn(picture, band)
+      self.assertEqual(picture.pixel(*insidePill), transparent, value)
+      self.assertLess(picture.pixel(*pillLeftEdge)[3], 16, value)
 
   def testTheBandsStartAtTheSettingsThresholds(self):
     settings = "usageReducedMotion=off\nusageAmberAt=40\nusageRedAt=60\n"
@@ -200,8 +203,17 @@ class RenderedUsage(Folder):
     self.assertLitIn(self.render("--usage", "75"), "amber")
     self.assertLitIn(self.render("--usage", "90"), "red")
 
-  def testAPinnedPillHasTheDarkEdge(self):
-    picture = self.render("--usage", "94", "--pinned")
+  def testPinningKeepsTheLightLitAndMarkedButShowsNoPillWithoutHover(self):
+    for value, band in (("42", "calm"), ("82", "amber"), ("94", "red")):
+      pinned = self.render("--usage", value, "--pinned")
+      self.assertLitIn(pinned, band)
+      self.assertEqual(pinned.pixel(*insidePill), transparent, value)
+      pinMark = pinned.pixel(*pinMarkOnLight)
+      unpinned = self.render("--usage", value, "--hover").pixel(*pinMarkOnLight)
+      self.assertLess(sum(pinMark[:3]) + 60, sum(unpinned[:3]), value)
+
+  def testAPinnedPillUnderThePointerHasTheDarkEdge(self):
+    picture = self.render("--usage", "94", "--pinned", "--hover")
     self.assertLitIn(picture, "red")
     self.assertEqual(picture.pixel(*insidePill), shellColor)
     self.assertEqual(picture.pixel(*pillLeftEdge), outlineColor)
@@ -211,13 +223,22 @@ class RenderedUsage(Folder):
     picture = self.render("--usage", "unknown", "--hover")
     self.assertEqual(picture.pixel(*ledCenter), shellColor)
     self.assertEqual(picture.pixel(*onLED(6, 0)), outlineColor)
+    self.assertEqual(picture.pixel(*pinMarkOnRing), shadeColor)
     self.assertEqual(picture.pixel(*glowBeside), shadeColor)
-    self.assertEqual(picture.pixel(*insidePill), shellColor)
 
-  def testWithCalmVisibleOffACalmUsageIsHiddenUntilHovered(self):
+  def testAPinnedUnknownUsageKeepsItsMarkedRingWithoutAPill(self):
+    picture = self.render("--usage", "unknown", "--pinned")
+    self.assertEqual(picture.pixel(*ledCenter), shellColor)
+    self.assertEqual(picture.pixel(*onLED(6, 0)), outlineColor)
+    self.assertLess(sum(picture.pixel(*pinMarkOnRing)[:3]) + 150, sum(shadeColor[:3]))
+    self.assertEqual(picture.pixel(*glowBeside), shadeColor)
+    self.assertEqual(picture.pixel(*insidePill), transparent)
+
+  def testWithCalmVisibleOffACalmUsageIsHiddenUntilHoveredOrPinned(self):
     settings = "usageReducedMotion=off\nusageCalmVisible=off\n"
     self.assertEqual(self.render("--usage", "42", settings=settings).pixel(*ledCenter), shadeColor)
     self.assertLitIn(self.render("--usage", "42", "--hover", settings=settings), "calm")
+    self.assertLitIn(self.render("--usage", "42", "--pinned", settings=settings), "calm")
     self.assertLitIn(self.render("--usage", "82", settings=settings), "amber")
 
   def testTheEbbDimsTheGlowAndNeverChangesTheHue(self):

@@ -642,8 +642,7 @@ class Body {
       }
       brightness = ebbBrightness(ebb, usagePhase, moving);
     }
-    const bool pillWanted = overUsage || usagePinned;
-    usagePill = pillWanted ? std::min(1.0f, usagePill + elapsed * 8.0f) : std::max(0.0f, usagePill - elapsed / usagePillFadeSeconds);
+    usagePill = overUsage ? std::min(1.0f, usagePill + elapsed * 8.0f) : std::max(0.0f, usagePill - elapsed / usagePillFadeSeconds);
     return usageLight(usagePercent, chosen, brightness, usagePill, usagePinned);
   }
 
@@ -745,7 +744,6 @@ void renderStill(const Options& options) {
   frame.volume = options.volume;
   frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
   const UsageSettings chosen = options.settingsPath.empty() ? UsageSettings{} : readSettings(options.settingsPath).usage;
-  const bool shown = options.renderHover || options.renderPinned;
   float brightness = 1.0f;
   if (options.renderUsage) {
     const UsageEbb ebb = usageEbb(*options.renderUsage, chosen);
@@ -753,7 +751,7 @@ void renderStill(const Options& options) {
     const float phase = ebb.period > 0.0f ? std::fmod(options.renderSeconds / ebb.period, 1.0f) : 0.0f;
     brightness = ebbBrightness(ebb, phase, moving);
   }
-  frame.usage = usageLight(options.renderUsage, chosen, brightness, shown ? 1.0f : 0.0f, options.renderPinned);
+  frame.usage = usageLight(options.renderUsage, chosen, brightness, options.renderHover ? 1.0f : 0.0f, options.renderPinned);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

@@ -35,4 +35,4 @@ UsageBand usageBand(int percent, const UsageSettings& settings);
 UsageEbb usageEbb(int percent, const UsageSettings& settings);
 bool motionReduced(const UsageSettings& settings);
 float ebbBrightness(const UsageEbb& ebb, float phase, bool moving);
-UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float pill, bool pinned);
+UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float hover, bool pinned);

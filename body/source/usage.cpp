@@ -70,19 +70,21 @@ float ebbBrightness(const UsageEbb& ebb, float phase, bool moving) {
   return 1.0f - ebb.depth * (0.5f - 0.5f * std::cos(2.0f * pi * phase));
 }
 
-UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float pill, bool pinned) {
+// The pill follows the pointer alone; pinning keeps the light itself showing and lit.
+UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float hover, bool pinned) {
   UsageLight light;
   light.percent = percent;
   light.brightness = brightness;
-  light.pill = pill;
+  light.pill = hover;
   light.pinned = pinned;
+  const float revealed = pinned ? 1.0f : hover;
   if (!percent) {
-    light.shown = pill;
+    light.shown = revealed;
     return light;
   }
   light.band = usageBand(*percent, settings);
   const bool alert = light.band != UsageBand::calm;
-  light.lit = alert ? 1.0f : pill;
-  light.shown = alert || settings.calmVisible ? 1.0f : pill;
+  light.lit = alert ? 1.0f : revealed;
+  light.shown = alert || settings.calmVisible ? 1.0f : revealed;
   return light;
 }
