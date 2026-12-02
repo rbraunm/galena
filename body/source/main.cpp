@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -54,7 +55,7 @@ struct Options {
   float renderSeconds = 0.0f;
   int volume = recordedVolume;
   bool renderTurning = false;
-  std::optional<int> renderUsage;
+  UsageValues renderUsage;
   bool renderHover = false;
   bool renderPinned = false;
   std::wstring mixPath;
@@ -153,8 +154,10 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderSeconds = numberOption(name, value, 0.0f, 86400.0f);
     } else if (name == L"--volume") {
       options.volume = volumeNumber("--volume", narrow(value));
-    } else if (name == L"--usage") {
-      options.renderUsage = usageValue("--usage", narrow(value));
+    } else if (name == L"--usageWeek") {
+      options.renderUsage[usageIndex("week")] = usageValue("--usageWeek", narrow(value));
+    } else if (name == L"--usageFable") {
+      options.renderUsage[usageIndex("fable")] = usageValue("--usageFable", narrow(value));
     } else if (name == L"--mix") {
       options.mixPath = value;
     } else if (name == L"--into") {
@@ -202,6 +205,12 @@ POINT wholeNumberPair(const std::string& text) {
 int pixels(float canvasLength, float scale) {
   return static_cast<int>(std::lround(canvasLength * scale));
 }
+
+struct UsageReading {
+  std::optional<int> percent;
+  std::chrono::steady_clock::time_point setAt;
+  float phase = 0.0f;
+};
 
 class Body {
  public:
@@ -582,10 +591,21 @@ class Body {
     }
     if (verb == "usage") {
       if (rest.empty()) {
-        return "ok " + (usagePercent ? std::to_string(*usagePercent) : std::string("unknown"));
+        std::string reply = "ok";
+        for (std::size_t index = 0; index < usageLightCount; ++index) {
+          const std::optional<int>& percent = usageReadings[index].percent;
+          reply += std::string(" ") + usageNames[index] + "=" + (percent ? std::to_string(*percent) : std::string("unknown"));
+        }
+        return reply;
       }
-      usagePercent = usageValue("usage", rest);
-      usageSetAt = std::chrono::steady_clock::now();
+      const size_t split = rest.find(' ');
+      if (split == std::string::npos) {
+        throw std::runtime_error("usage takes a light, week or fable, and its whole percent from 0 to 100 or unknown");
+      }
+      const std::string name = rest.substr(0, split);
+      UsageReading& reading = usageReadings[usageIndex(name)];
+      reading.percent = usageValue("usage " + name, rest.substr(split + 1));
+      reading.setAt = std::chrono::steady_clock::now();
       return "ok";
     }
     if (verb == "where" && rest.empty()) {
@@ -625,25 +645,31 @@ class Body {
   }
 
   // A value not refreshed within the hold becomes unknown, so a client that has gone leaves no stale number behind.
-  UsageLight advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool awake) {
+  UsageLights advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool awake) {
     const UsageSettings& chosen = settings.usage;
-    if (usagePercent && std::chrono::duration<float>(now - usageSetAt).count() > static_cast<float>(chosen.holdSeconds)) {
-      usagePercent.reset();
-      if (journal) {
-        journal->write("INFO", "the usage was not refreshed for " + std::to_string(chosen.holdSeconds) + " seconds; it is unknown now");
-      }
-    }
     const bool moving = chosen.ebb && awake && !motionReduced(chosen);
-    float brightness = 1.0f;
-    if (usagePercent) {
-      const UsageEbb ebb = usageEbb(*usagePercent, chosen);
-      if (moving && ebb.period > 0.0f) {
-        usagePhase = std::fmod(usagePhase + elapsed / ebb.period, 1.0f);
+    UsageValues percents;
+    std::array<float, usageLightCount> brightness{};
+    for (std::size_t index = 0; index < usageLightCount; ++index) {
+      UsageReading& reading = usageReadings[index];
+      if (reading.percent && std::chrono::duration<float>(now - reading.setAt).count() > static_cast<float>(chosen.holdSeconds)) {
+        reading.percent.reset();
+        if (journal) {
+          journal->write("INFO", std::string("the ") + usageNames[index] + " usage was not refreshed for "
+            + std::to_string(chosen.holdSeconds) + " seconds; it is unknown now");
+        }
       }
-      brightness = ebbBrightness(ebb, usagePhase, moving);
+      if (reading.percent && moving) {
+        const UsageEbb ebb = usageEbb(*reading.percent, chosen);
+        if (ebb.period > 0.0f) {
+          reading.phase = std::fmod(reading.phase + elapsed / ebb.period, 1.0f);
+        }
+      }
+      percents[index] = reading.percent;
+      brightness[index] = usageBrightness(reading.percent, chosen, reading.phase, moving);
     }
     usagePill = overUsage ? std::min(1.0f, usagePill + elapsed * 8.0f) : std::max(0.0f, usagePill - elapsed / usagePillFadeSeconds);
-    return usageLight(usagePercent, chosen, brightness, usagePill, usagePinned);
+    return usageLights(percents, chosen, brightness, usagePill, usagePinned);
   }
 
   void tick() {
@@ -711,9 +737,7 @@ class Body {
   bool usagePinned = false;
   bool draggedPastThreshold = true;
   bool watchingLeave = false;
-  std::optional<int> usagePercent;
-  std::chrono::steady_clock::time_point usageSetAt;
-  float usagePhase = 0.0f;
+  std::array<UsageReading, usageLightCount> usageReadings{};
   float usagePill = 0.0f;
   POINT pressStart{};
   Frame shownFrame;
@@ -744,14 +768,15 @@ void renderStill(const Options& options) {
   frame.volume = options.volume;
   frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
   const UsageSettings chosen = options.settingsPath.empty() ? UsageSettings{} : readSettings(options.settingsPath).usage;
-  float brightness = 1.0f;
-  if (options.renderUsage) {
-    const UsageEbb ebb = usageEbb(*options.renderUsage, chosen);
-    const bool moving = chosen.ebb && !options.renderAsleep && !motionReduced(chosen);
-    const float phase = ebb.period > 0.0f ? std::fmod(options.renderSeconds / ebb.period, 1.0f) : 0.0f;
-    brightness = ebbBrightness(ebb, phase, moving);
+  const bool moving = chosen.ebb && !options.renderAsleep && !motionReduced(chosen);
+  std::array<float, usageLightCount> brightness{};
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    const std::optional<int>& percent = options.renderUsage[index];
+    const float period = percent ? usageEbb(*percent, chosen).period : 0.0f;
+    const float phase = period > 0.0f ? std::fmod(options.renderSeconds / period, 1.0f) : 0.0f;
+    brightness[index] = usageBrightness(percent, chosen, phase, moving);
   }
-  frame.usage = usageLight(options.renderUsage, chosen, brightness, options.renderHover ? 1.0f : 0.0f, options.renderPinned);
+  frame.usage = usageLights(options.renderUsage, chosen, brightness, options.renderHover ? 1.0f : 0.0f, options.renderPinned);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

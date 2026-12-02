@@ -1,6 +1,7 @@
 #include "character.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -28,7 +29,8 @@ constexpr float knobX = 341.0f;
 constexpr float knobY = 206.0f;
 constexpr float knobRadius = 15.0f;
 constexpr float ledX = 341.0f;
-constexpr float ledY = 121.0f;
+constexpr std::array<float, usageLightCount> ledYs = {121.0f, 158.0f};
+const std::array<std::wstring, usageLightCount> ledLabels = {L"Week ", L"Fable "};
 constexpr float ledRadius = 2.87f;
 constexpr float ledRing = 0.75f;
 constexpr float unknownRadius = 3.67f;
@@ -315,21 +317,19 @@ void drawVolumeNumber(Painter& painter, IDWriteTextFormat* numberFormat, const F
   painter.text(std::to_wstring(frame.volume), pill, numberFormat, outlineColor, frame.knobShown);
 }
 
-void drawPinMark(Painter& painter, const UsageLight& usage, float lightRadius) {
+void drawPinMark(Painter& painter, const UsageLight& usage, D2D1_POINT_2F center, float lightRadius) {
   if (usage.pinned) {
-    painter.ring(D2D1::Point2F(ledX, ledY), lightRadius + pinGap, knobInkColor, pinWidth, pinOpacity * usage.shown);
+    painter.ring(center, lightRadius + pinGap, knobInkColor, pinWidth, pinOpacity * usage.shown);
   }
 }
 
 // Only the glow, the bloom and the core's whiteness follow the ebb's brightness; the hue holds.
-void drawUsageLight(Painter& painter, const Frame& frame) {
-  const UsageLight& usage = frame.usage;
+void drawUsageLight(Painter& painter, const UsageLight& usage, D2D1_POINT_2F center) {
   if (usage.shown <= 0.0f) {
     return;
   }
-  const D2D1_POINT_2F center = D2D1::Point2F(ledX, ledY);
   if (!usage.percent) {
-    drawPinMark(painter, usage, unknownRadius);
+    drawPinMark(painter, usage, center, unknownRadius);
     painter.ellipse(center, unknownRadius, unknownRadius, outlineColor, usage.shown);
     painter.ellipse(center, unknownRadius - unknownRing, unknownRadius - unknownRing, shellColor, usage.shown);
     return;
@@ -341,7 +341,7 @@ void drawUsageLight(Painter& painter, const Frame& frame) {
     painter.glow(center, ledRadius * 1.6f, 6.5f * (0.85f + 0.15f * brightness), 0.75f * glowGain * brightness, light, lit);
     painter.glow(center, ledRadius * 1.1f, 2.4f, glowGain * brightness, light, lit);
   }
-  drawPinMark(painter, usage, ledRadius);
+  drawPinMark(painter, usage, center, ledRadius);
   painter.ellipse(center, ledRadius, ledRadius, outlineColor, usage.shown);
   const float core = ledRadius - ledRing;
   if (usage.lit < 1.0f) {
@@ -352,9 +352,7 @@ void drawUsageLight(Painter& painter, const Frame& frame) {
   }
 }
 
-void drawUsagePill(Painter& painter, const Lettering& lettering, const Frame& frame, D2D1_POINT_2F led) {
-  const UsageLight& usage = frame.usage;
-  const std::wstring label = L"Week ";
+void drawUsagePill(Painter& painter, const Lettering& lettering, const UsageLight& usage, const std::wstring& label, D2D1_POINT_2F led) {
   const std::wstring value = usage.percent ? std::to_wstring(*usage.percent) + L"%" : L"n/a";
   const std::wstring words = label + value;
   constexpr float pillHeight = 26.0f;
@@ -429,7 +427,9 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   painter.ellipse(D2D1::Point2F(knobX, knobY), knobReach, knobReach, shadowColor, 2.0f / 255.0f);
   painter.box(78.0f, 244.0f, 322.0f, 276.0f, 13.0f, shellColor, 8.0f);
   painter.box(292.0f, 80.0f, 356.0f, 240.0f, 24.0f, shadeColor, 8.0f);
-  drawUsageLight(painter, frame);
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    drawUsageLight(painter, frame.usage[index], D2D1::Point2F(ledX, ledYs[index]));
+  }
   painter.box(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, shellColor, 10.0f);
   drawMouth(painter, frame);
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
@@ -440,8 +440,10 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   if (frame.knobShown > 0.0f) {
     drawVolumeNumber(painter, lettering.number, frame, head.TransformPoint(D2D1::Point2F(knobX, knobY)));
   }
-  if (frame.usage.pill > 0.0f) {
-    drawUsagePill(painter, lettering, frame, head.TransformPoint(D2D1::Point2F(ledX, ledY)));
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    if (frame.usage[index].pill > 0.0f) {
+      drawUsagePill(painter, lettering, frame.usage[index], ledLabels[index], head.TransformPoint(D2D1::Point2F(ledX, ledYs[index])));
+    }
   }
   target->SetTransform(D2D1::Matrix3x2F::Identity());
 }

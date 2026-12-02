@@ -1,106 +1,350 @@
-"""Reads the snapshot of Claude plan usage that the status line (statusLine.py) writes, and shows the weekly share on
-the body's usage light."""
+"""The Claude plan's weekly usage, asked of a claude.exe Galena starts for the purpose, and shown on the body's usage
+lights. claude.exe answers with its own sign-in; Galena never handles a token. The control request it answers
+(get_usage, over --input-format stream-json) is not a published interface and may change between versions, so an
+answer of any other shape is an error, never a guess."""
+import ctypes
+import dataclasses
+import datetime
 import json
+import logging
+import logging.handlers
 import math
 import os
-import sys
+import queue
+import random
+import shutil
+import subprocess
 import threading
 import time
+from ctypes import wintypes
 
 from galenaClient import body
 
-maximumAgeSeconds = 1800
-futureToleranceSeconds = 300
-checkSeconds = 5.0
+log = logging.getLogger("galena.usage")
+claudeArguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+  "--no-session-persistence", "--safe-mode", "--strict-mcp-config", "--tools", ""]
+answerSeconds = 60.0
+exitSeconds = 10.0
+pollSeconds = 300.0
+pollJitterSeconds = 30.0
+longestBackOffSeconds = 1800.0
 refreshSeconds = 60.0
+lightNames = ("week", "fable")
+scopedLights = {"Fable": "fable"}
 
 
 class UsageError(Exception):
   pass
 
 
-def snapshotPath():
-  return os.path.join(os.environ["LOCALAPPDATA"], "galena", "usage.json")
+@dataclasses.dataclass(frozen=True)
+class Limit:
+  percent: float
+  resetsAt: datetime.datetime
+
+  def shownPercent(self, now):
+    """The whole percent to show, or None once the window has reset."""
+    if self.resetsAt <= now:
+      return None
+    return wholePercent(self.percent)
 
 
-def number(value, name, path):
-  if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-    raise UsageError(f"the usage snapshot {path} holds {name} {value!r}, which is not a number")
-  return value
-
-
-def weeklyPercent(path, now, maximumAge=maximumAgeSeconds):
-  """The week's share used, a whole number from 0 to 100, or None when it is not known: there is no snapshot, it is
-  older than maximumAge seconds, or the week it describes has already reset."""
-  try:
-    with open(path, encoding="utf-8") as snapshotFile:
-      text = snapshotFile.read()
-  except FileNotFoundError:
-    return None
-  try:
-    snapshot = json.loads(text)
-    week = snapshot["rate_limits"]["seven_day"]
-    writtenAt = snapshot["writtenAt"]
-    used = week["used_percentage"]
-    resetsAt = week["resets_at"]
-  except (json.JSONDecodeError, KeyError, TypeError) as error:
-    raise UsageError(f"the usage snapshot {path} is not one the status line writes: {error!r}") from error
-  writtenAt = number(writtenAt, "writtenAt", path)
-  used = number(used, "used_percentage", path)
-  resetsAt = number(resetsAt, "resets_at", path)
-  if writtenAt > now + futureToleranceSeconds:
-    raise UsageError(f"the usage snapshot {path} was written {writtenAt - now:.0f} seconds in the future")
-  if not 0 <= used <= 100:
-    raise UsageError(f"the usage snapshot {path} holds used_percentage {used}, outside 0 to 100")
-  if now - writtenAt > maximumAge or resetsAt <= now:
-    return None
-  return wholePercent(used)
+@dataclasses.dataclass(frozen=True)
+class Usage:
+  week: Limit | None
+  models: dict
 
 
 def wholePercent(value):
   return math.floor(value + 0.5)
 
 
-def bodyCommand(percent):
-  return f"usage {'unknown' if percent is None else percent}"
+def usageFolder():
+  return os.path.join(os.environ["LOCALAPPDATA"], "galena", "usage")
 
 
-def pushUsage(path, pipe=body.pipeName):
-  """Shows the snapshot's weekly share on the body and returns it; None is shown as unknown."""
-  percent = weeklyPercent(path, time.time())
-  body.sendCommand(bodyCommand(percent), pipe)
-  return percent
+def logPath():
+  return os.path.join(os.environ["LOCALAPPDATA"], "galena", "logs", "usage.log")
 
 
-def watchUsage(path, pipe=body.pipeName, stop=None, every=checkSeconds, refresh=refreshSeconds):
-  """Keeps the body's usage light on the snapshot until stop is set: a change is shown within every seconds, and the
-  value is sent again each refresh seconds so that a restarted body has it and the body's hold does not lapse. A
-  snapshot that cannot be read is shown as unknown and reported on stderr."""
-  stop = stop or threading.Event()
-  shown = object()
-  shownAt = -math.inf
-  lastProblem = None
-  while not stop.is_set():
-    problem = None
-    try:
-      percent = weeklyPercent(path, time.time())
-    except PermissionError:
-      # The status line is replacing the snapshot at this moment.
-      stop.wait(every)
+def keepLog(path):
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  handler = logging.handlers.TimedRotatingFileHandler(path, when="midnight", backupCount=90, encoding="utf-8")
+  handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+  log.addHandler(handler)
+  log.setLevel(logging.INFO)
+
+
+def field(container, name, kinds, where):
+  if not isinstance(container, dict) or name not in container:
+    raise UsageError(f"the usage answer has no {where}{name}")
+  value = container[name]
+  if isinstance(value, bool) and bool not in kinds or not isinstance(value, kinds):
+    raise UsageError(f"the usage answer's {where}{name} is {type(value).__name__}, not {'/'.join(kind.__name__ for kind in kinds)}")
+  return value
+
+
+def moment(text, where):
+  try:
+    parsed = datetime.datetime.fromisoformat(text)
+  except ValueError as error:
+    raise UsageError(f"the usage answer's {where}resets_at is not a time: {text!r}") from error
+  if parsed.tzinfo is None:
+    raise UsageError(f"the usage answer's {where}resets_at has no time zone: {text!r}")
+  return parsed
+
+
+def percentOf(value, where):
+  if not 0 <= value <= 100:
+    raise UsageError(f"the usage answer's {where} is {value}, outside 0 to 100")
+  return float(value)
+
+
+def parseUsage(answer):
+  """The weekly limits in a get_usage answer. A week claude.exe does not report is None."""
+  available = field(answer, "rate_limits_available", (bool,), "")
+  if not available:
+    return Usage(None, {model: None for model in scopedLights})
+  limits = field(answer, "rate_limits", (dict,), "")
+  week = None
+  sevenDay = field(limits, "seven_day", (dict, type(None)), "rate_limits.")
+  if sevenDay is not None:
+    week = Limit(percentOf(field(sevenDay, "utilization_precise", (int, float), "seven_day."), "seven_day.utilization_precise"),
+      moment(field(sevenDay, "resets_at", (str,), "seven_day."), "seven_day."))
+  models = {model: None for model in scopedLights}
+  for entry in field(limits, "limits", (list,), "rate_limits."):
+    kind = field(entry, "kind", (str,), "limits[].")
+    if kind != "weekly_scoped":
       continue
-    except (UsageError, OSError) as error:
-      percent = None
-      problem = str(error)
-    if problem is not None and problem != lastProblem:
-      print(f"galena: {problem}", file=sys.stderr, flush=True)
-    lastProblem = problem
-    if percent != shown or time.monotonic() - shownAt >= refresh:
+    scope = field(entry, "scope", (dict,), "weekly_scoped.")
+    model = field(field(scope, "model", (dict,), "weekly_scoped.scope."), "display_name", (str,), "weekly_scoped.scope.model.")
+    if model not in scopedLights:
+      continue
+    percent = field(entry, "percent_precise", (int, float), f"weekly_scoped {model}.")
+    resetsAt = field(entry, "resets_at", (str,), f"weekly_scoped {model}.")
+    models[model] = Limit(percentOf(percent, f"weekly_scoped {model} percent_precise"), moment(resetsAt, f"weekly_scoped {model}."))
+  return Usage(week, models)
+
+
+def windowsFunctions():
+  advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+  userenv = ctypes.WinDLL("userenv", use_last_error=True)
+  kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+  handle = wintypes.HANDLE
+  signatures = [
+    (kernel.GetCurrentProcess, handle, []),
+    (kernel.CloseHandle, wintypes.BOOL, [handle]),
+    (kernel.OpenProcess, handle, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]),
+    (kernel.CreateJobObjectW, handle, [ctypes.c_void_p, wintypes.LPCWSTR]),
+    (kernel.SetInformationJobObject, wintypes.BOOL, [handle, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]),
+    (kernel.AssignProcessToJobObject, wintypes.BOOL, [handle, handle]),
+    (advapi.OpenProcessToken, wintypes.BOOL, [handle, wintypes.DWORD, ctypes.POINTER(handle)]),
+    (userenv.CreateEnvironmentBlock, wintypes.BOOL, [ctypes.POINTER(ctypes.c_void_p), handle, wintypes.BOOL]),
+    (userenv.DestroyEnvironmentBlock, wintypes.BOOL, [ctypes.c_void_p]),
+  ]
+  for function, result, arguments in signatures:
+    function.restype = result
+    function.argtypes = arguments
+  return advapi, userenv, kernel
+
+
+advapi32, userenv, kernel32 = windowsFunctions()
+
+
+def windowsFailure(action):
+  return UsageError(f"could not {action} (Windows error {ctypes.get_last_error()})")
+
+
+def signInEnvironment():
+  """The environment a fresh sign-in gives a program, never this process's own: Galena's tools run inside a Claude
+  session, whose variables would make the claude.exe started here take that session's identity."""
+  token = wintypes.HANDLE()
+  if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008 | 0x0002, ctypes.byref(token)):
+    raise windowsFailure("open this process's token")
+  block = ctypes.c_void_p()
+  try:
+    if not userenv.CreateEnvironmentBlock(ctypes.byref(block), token, False):
+      raise windowsFailure("read the sign-in environment")
+  finally:
+    kernel32.CloseHandle(token)
+  try:
+    environment = {}
+    offset = 0
+    while True:
+      entry = ctypes.wstring_at(block.value + offset)
+      if not entry:
+        return environment
+      name, _, value = entry.partition("=")
+      if name:
+        environment[name] = value
+      offset += (len(entry) + 1) * ctypes.sizeof(ctypes.c_wchar)
+  finally:
+    userenv.DestroyEnvironmentBlock(block)
+
+
+class KillingJob:
+  """A job object that ends every process in it when it is closed, so claude.exe and anything it starts go with it."""
+
+  def __init__(self):
+    self.handle = kernel32.CreateJobObjectW(None, None)
+    if not self.handle:
+      raise windowsFailure("create a job object")
+    limits = (ctypes.c_byte * 144)()
+    ctypes.cast(ctypes.byref(limits, 16), ctypes.POINTER(wintypes.DWORD))[0] = 0x2000
+    if not kernel32.SetInformationJobObject(self.handle, 9, limits, ctypes.sizeof(limits)):
+      failure = windowsFailure("set the job object to kill on close")
+      self.close()
+      raise failure
+
+  def take(self, processID):
+    process = kernel32.OpenProcess(0x0100 | 0x0001, False, processID)
+    if not process:
+      raise windowsFailure("open claude.exe's process")
+    try:
+      if not kernel32.AssignProcessToJobObject(self.handle, process):
+        raise windowsFailure("put claude.exe in its job object")
+    finally:
+      kernel32.CloseHandle(process)
+
+  def close(self):
+    if self.handle:
+      kernel32.CloseHandle(self.handle)
+      self.handle = None
+
+def claudeCommand(environment):
+  found = shutil.which("claude.exe", path=environment.get("Path") or environment.get("PATH"))
+  if found is None:
+    raise UsageError("claude.exe is not on the sign-in PATH")
+  return [found]
+
+
+def askUsage(command, folder, environment, waitSeconds=answerSeconds):
+  """Starts command (claude.exe, or a stand-in) with the usage arguments in folder, asks it for its usage, and
+  returns the answer's object. The process is ended however this returns."""
+  os.makedirs(folder, exist_ok=True)
+  job = KillingJob()
+  try:
+    process = subprocess.Popen([*command, *claudeArguments], cwd=folder, env=environment, stdin=subprocess.PIPE,
+      stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NO_WINDOW, close_fds=True)
+  except OSError:
+    job.close()
+    raise
+  try:
+    job.take(process.pid)
+    lines = queue.Queue()
+    errorTail = []
+
+    def readOutput():
+      for line in process.stdout:
+        lines.put(line)
+      lines.put(None)
+
+    def readErrors():
+      for line in process.stderr:
+        errorTail[:] = (errorTail + [line])[-5:]
+
+    threading.Thread(target=readOutput, daemon=True).start()
+    threading.Thread(target=readErrors, daemon=True).start()
+    deadline = time.monotonic() + waitSeconds
+
+    def request(requestID, subtype):
+      process.stdin.write(json.dumps({"type": "control_request", "request_id": requestID, "request": {"subtype": subtype}})
+        .encode("utf-8") + b"\n")
+      process.stdin.flush()
+      while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+          raise UsageError(f"claude.exe did not answer {subtype} within {waitSeconds:.0f} seconds")
+        try:
+          line = lines.get(timeout=remaining)
+        except queue.Empty:
+          continue
+        if line is None:
+          process.wait(exitSeconds)
+          tail = b"".join(errorTail).decode("utf-8", "replace").strip()[-200:]
+          raise UsageError(f"claude.exe ended with code {process.returncode} before answering {subtype}: {tail or '(no error output)'}")
+        try:
+          message = json.loads(line)
+        except json.JSONDecodeError as error:
+          raise UsageError(f"claude.exe wrote a line that is not JSON: {error}") from error
+        if not isinstance(message, dict) or message.get("type") != "control_response":
+          continue
+        response = field(message, "response", (dict,), "control_response.")
+        if response.get("request_id") != requestID:
+          continue
+        if field(response, "subtype", (str,), "control_response.response.") != "success":
+          raise UsageError(f"claude.exe refused {subtype}: {str(response.get('error'))[:200]}")
+        return field(response, "response", (dict,), "control_response.response.")
+
+    request("initialize", "initialize")
+    answer = request("usage", "get_usage")
+    process.stdin.close()
+    try:
+      process.wait(exitSeconds)
+    except subprocess.TimeoutExpired:
+      pass
+    return answer
+  finally:
+    job.close()
+    process.wait(exitSeconds)
+    for stream in (process.stdin, process.stdout, process.stderr):
+      if not stream.closed:
+        try:
+          stream.close()
+        except OSError:
+          pass
+
+
+def readUsage(command=None, folder=None):
+  environment = signInEnvironment()
+  return parseUsage(askUsage(command or claudeCommand(environment), folder or usageFolder(), environment))
+
+
+def shownValues(usage, now):
+  """The body's value for each light: a whole percent, or None for unknown."""
+  if usage is None:
+    return {name: None for name in lightNames}
+  values = {"week": usage.week.shownPercent(now) if usage.week else None}
+  for model, name in scopedLights.items():
+    limit = usage.models.get(model)
+    values[name] = limit.shownPercent(now) if limit else None
+  return values
+
+
+def show(values, pipe=body.pipeName):
+  for name in lightNames:
+    value = values[name]
+    body.sendCommand(f"usage {name} {'unknown' if value is None else value}", pipe)
+
+
+def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
+    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds):
+  """Keeps the body's usage lights on the plan's usage until stop is set: asks every poll seconds (give or take
+  jitter), backing off up to longestBackOff while asking fails, and sends the values every refresh seconds so that a
+  restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why."""
+  stop = stop or threading.Event()
+  usage = None
+  nextAsk = time.monotonic()
+  backOff = poll
+  shown = None
+  while not stop.is_set():
+    if time.monotonic() >= nextAsk:
       try:
-        body.sendCommand(bodyCommand(percent), pipe)
-        shown = percent
-        shownAt = time.monotonic()
-      except body.BodyNotRunning:
-        pass
-      except body.BodyError as error:
-        print(f"galena: the usage was not shown: {error}", file=sys.stderr, flush=True)
-    stop.wait(every)
+        usage = read()
+        backOff = poll
+      except (UsageError, OSError) as error:
+        usage = None
+        backOff = min(backOff * 2, longestBackOff)
+        log.warning(f"the usage is unknown: {error}")
+      nextAsk = time.monotonic() + max(0.0, (poll if usage is not None else backOff) + random.uniform(-jitter, jitter))
+    values = shownValues(usage, datetime.datetime.now(datetime.timezone.utc))
+    try:
+      show(values, pipe)
+      if values != shown:
+        log.info("the usage shown is " + ", ".join(f"{name} {values[name] if values[name] is not None else 'unknown'}" for name in lightNames))
+        shown = values
+    except body.BodyNotRunning:
+      pass
+    except body.BodyError as error:
+      log.warning(f"the usage was not shown: {error}")
+    stop.wait(min(refresh, max(0.05, nextAsk - time.monotonic())))

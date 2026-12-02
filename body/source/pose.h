@@ -47,7 +47,7 @@ struct Frame {
   bool powerButton = false;
   int volume = 100;
   float knobShown = 0.0f;
-  UsageLight usage;
+  UsageLights usage;
 };
 
 const MoodPose* findMood(std::string_view name);

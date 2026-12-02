@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -35,4 +37,12 @@ UsageBand usageBand(int percent, const UsageSettings& settings);
 UsageEbb usageEbb(int percent, const UsageSettings& settings);
 bool motionReduced(const UsageSettings& settings);
 float ebbBrightness(const UsageEbb& ebb, float phase, bool moving);
-UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float hover, bool pinned);
+inline constexpr std::size_t usageLightCount = 2;
+inline constexpr std::array<const char*, usageLightCount> usageNames = {"week", "fable"};
+using UsageValues = std::array<std::optional<int>, usageLightCount>;
+using UsageLights = std::array<UsageLight, usageLightCount>;
+
+std::size_t usageIndex(const std::string& name);
+float usageBrightness(std::optional<int> percent, const UsageSettings& settings, float phase, bool moving);
+UsageLights usageLights(const UsageValues& percents, const UsageSettings& settings, const std::array<float, usageLightCount>& brightness,
+  float hover, bool pinned);

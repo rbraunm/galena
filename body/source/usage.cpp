@@ -70,21 +70,41 @@ float ebbBrightness(const UsageEbb& ebb, float phase, bool moving) {
   return 1.0f - ebb.depth * (0.5f - 0.5f * std::cos(2.0f * pi * phase));
 }
 
-// The pill follows the pointer alone; pinning keeps the light itself showing and lit.
-UsageLight usageLight(std::optional<int> percent, const UsageSettings& settings, float brightness, float hover, bool pinned) {
-  UsageLight light;
-  light.percent = percent;
-  light.brightness = brightness;
-  light.pill = hover;
-  light.pinned = pinned;
-  const float revealed = pinned ? 1.0f : hover;
-  if (!percent) {
-    light.shown = revealed;
-    return light;
+std::size_t usageIndex(const std::string& name) {
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    if (name == usageNames[index]) {
+      return index;
+    }
   }
-  light.band = usageBand(*percent, settings);
-  const bool alert = light.band != UsageBand::calm;
-  light.lit = alert ? 1.0f : revealed;
-  light.shown = alert || settings.calmVisible ? 1.0f : revealed;
-  return light;
+  throw std::runtime_error("unknown usage light \"" + name + "\"; known: week,fable");
+}
+
+float usageBrightness(std::optional<int> percent, const UsageSettings& settings, float phase, bool moving) {
+  return percent ? ebbBrightness(usageEbb(*percent, settings), phase, moving) : 1.0f;
+}
+
+// The pill follows the pointer alone; pinning keeps the lights themselves showing and lit. While either light is amber
+// or red both are lit, so that their places tell them apart.
+UsageLights usageLights(const UsageValues& percents, const UsageSettings& settings, const std::array<float, usageLightCount>& brightness,
+    float hover, bool pinned) {
+  const bool alerting = std::any_of(percents.begin(), percents.end(),
+    [&settings](const std::optional<int>& percent) { return percent && usageBand(*percent, settings) != UsageBand::calm; });
+  const float revealed = pinned ? 1.0f : hover;
+  UsageLights lights;
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    UsageLight& light = lights[index];
+    const std::optional<int>& percent = percents[index];
+    light.percent = percent;
+    light.brightness = brightness[index];
+    light.pill = hover;
+    light.pinned = pinned;
+    if (!percent) {
+      light.shown = revealed;
+      continue;
+    }
+    light.band = usageBand(*percent, settings);
+    light.lit = alerting ? 1.0f : revealed;
+    light.shown = alerting || settings.calmVisible ? 1.0f : revealed;
+  }
+  return lights;
 }
