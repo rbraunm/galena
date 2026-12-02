@@ -18,7 +18,8 @@ add_executable(galena WIN32
   source/settings.cpp
   source/speech.cpp
   source/surface.cpp
-  source/text.cpp)
+  source/text.cpp
+  source/usage.cpp)
 target_compile_definitions(galena PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(galena PRIVATE /W4 /WX /permissive- /utf-8)
 target_link_libraries(galena PRIVATE d2d1 dwrite userenv windowscodecs winmm)

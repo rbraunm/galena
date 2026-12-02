@@ -27,15 +27,79 @@ constexpr float eyeY = 213.0f;
 constexpr float knobX = 341.0f;
 constexpr float knobY = 206.0f;
 constexpr float knobRadius = 15.0f;
+constexpr float ledX = 341.0f;
+constexpr float ledY = 121.0f;
+constexpr float ledRadius = 2.87f;
+constexpr float ledRing = 0.75f;
+constexpr float unknownRadius = 3.67f;
+constexpr float unknownRing = 1.0f;
+constexpr float glowGain = 1.6f;
+constexpr D2D1_RECT_F usagePanel = {325.0f, 84.0f, 360.0f, 184.0f};
+const D2D1_COLOR_F calmLight = D2D1::ColorF(0x64b9ff);
+const D2D1_COLOR_F amberLight = D2D1::ColorF(0xffb61c);
+const D2D1_COLOR_F redLight = D2D1::ColorF(0xe8262a);
+const D2D1_COLOR_F unlitColor = D2D1::ColorF(0x2e2923);
+const D2D1_COLOR_F amberInk = D2D1::ColorF(0xa06200);
+const D2D1_COLOR_F redInk = D2D1::ColorF(0xb2261e);
+const D2D1_COLOR_F unknownInk = D2D1::ColorF(0xa59c8a);
+const D2D1_COLOR_F white = D2D1::ColorF(0xffffff);
+const D2D1_COLOR_F black = D2D1::ColorF(0x000000);
 
 D2D1::Matrix3x2F headTransform(const Frame& frame) {
   return D2D1::Matrix3x2F::Rotation(frame.tiltDegrees, D2D1::Point2F(200.0f, 262.0f))
     * D2D1::Matrix3x2F::Translation(0.0f, frame.headDrop);
 }
 
+D2D1::Matrix3x2F headPlacement(const Frame& frame, float scale) {
+  return headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
+}
+
 D2D1_POINT_2F onCanvas(const Frame& frame, float scale, D2D1_POINT_2F onHead) {
-  const auto place = headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
-  return place.TransformPoint(onHead);
+  return headPlacement(frame, scale).TransformPoint(onHead);
+}
+
+D2D1_COLOR_F mixed(const D2D1_COLOR_F& from, const D2D1_COLOR_F& toward, float share) {
+  return D2D1::ColorF(from.r + (toward.r - from.r) * share, from.g + (toward.g - from.g) * share,
+    from.b + (toward.b - from.b) * share);
+}
+
+// The opacity at a distance from the centre of a disc blurred by a Gaussian of the given sigma.
+float blurredDisc(float discRadius, float sigma, float distance) {
+  constexpr int steps = 32;
+  const float step = discRadius / steps;
+  const float variance = sigma * sigma;
+  float total = 0.0f;
+  for (int index = 0; index < steps; ++index) {
+    const float along = (static_cast<float>(index) + 0.5f) * step;
+    total += along * std::exp(-(distance * distance + along * along) / (2.0f * variance))
+      * static_cast<float>(std::cyl_bessel_i(0.0, static_cast<double>(distance * along / variance)));
+  }
+  return std::min(1.0f, total * step / variance);
+}
+
+const D2D1_COLOR_F& lightOf(UsageBand band) {
+  switch (band) {
+    case UsageBand::amber:
+      return amberLight;
+    case UsageBand::red:
+      return redLight;
+    default:
+      return calmLight;
+  }
+}
+
+const D2D1_COLOR_F& inkOf(const UsageLight& usage) {
+  if (!usage.percent) {
+    return unknownInk;
+  }
+  switch (usage.band) {
+    case UsageBand::amber:
+      return amberInk;
+    case UsageBand::red:
+      return redInk;
+    default:
+      return outlineColor;
+  }
 }
 
 struct Leg {
@@ -49,6 +113,7 @@ class Painter {
  public:
   Painter(ID2D1Factory* drawingFactory, ID2D1RenderTarget* renderTarget) : factory(drawingFactory), target(renderTarget) {
     check(target->CreateSolidColorBrush(outlineColor, &brush), "create the brush");
+    check(target->CreateSolidColorBrush(outlineColor, &accent), "create the accent brush");
     const auto rounded = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
       D2D1_LINE_JOIN_ROUND);
     check(factory->CreateStrokeStyle(rounded, nullptr, 0, &roundStroke), "create the stroke style");
@@ -87,6 +152,34 @@ class Painter {
       float opacity) {
     useColor(color, opacity);
     target->DrawTextW(words.c_str(), static_cast<UINT32>(words.size()), format, area, brush.Get());
+  }
+
+  void layout(IDWriteTextLayout* words, D2D1_POINT_2F origin, DWRITE_TEXT_RANGE accented, const D2D1_COLOR_F& color,
+      const D2D1_COLOR_F& accentColor, float opacity) {
+    useColor(color, opacity);
+    accent->SetColor(accentColor);
+    accent->SetOpacity(opacity);
+    check(words->SetDrawingEffect(accent.Get(), accented), "colour the text");
+    target->DrawTextLayout(origin, words, brush.Get());
+  }
+
+  // A disc of light blurred by a Gaussian, drawn as a radial gradient of the blurred profile.
+  void glow(D2D1_POINT_2F center, float discRadius, float sigma, float gain, const D2D1_COLOR_F& color, float opacity) {
+    constexpr int stopCount = 24;
+    const float reach = discRadius + 3.5f * sigma;
+    D2D1_GRADIENT_STOP stops[stopCount];
+    for (int index = 0; index < stopCount; ++index) {
+      const float position = static_cast<float>(index) / (stopCount - 1);
+      const float alpha = std::min(1.0f, blurredDisc(discRadius, sigma, position * reach) * gain);
+      stops[index] = D2D1::GradientStop(position, D2D1::ColorF(color.r, color.g, color.b, alpha));
+    }
+    fillRadial(stops, stopCount, D2D1::RadialGradientBrushProperties(center, D2D1::Point2F(), reach, reach), reach, opacity);
+  }
+
+  void shine(D2D1_POINT_2F center, float radius, const D2D1_COLOR_F& middle, const D2D1_COLOR_F& edge, float opacity) {
+    D2D1_GRADIENT_STOP stops[] = {D2D1::GradientStop(0.0f, middle), D2D1::GradientStop(1.0f, edge)};
+    const auto offset = D2D1::Point2F(-0.12f * radius, -0.12f * radius);
+    fillRadial(stops, 2, D2D1::RadialGradientBrushProperties(center, offset, radius, radius), radius, opacity);
   }
 
   void outline(float left, float top, float right, float bottom, float radius, float width) {
@@ -128,9 +221,20 @@ class Painter {
     brush->SetOpacity(opacity);
   }
 
+  void fillRadial(const D2D1_GRADIENT_STOP* stops, int stopCount, const D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES& shape,
+      float radius, float opacity) {
+    ComPtr<ID2D1GradientStopCollection> collection;
+    check(target->CreateGradientStopCollection(stops, static_cast<UINT32>(stopCount), &collection), "create a gradient");
+    ComPtr<ID2D1RadialGradientBrush> radial;
+    check(target->CreateRadialGradientBrush(shape, collection.Get(), &radial), "create a radial brush");
+    radial->SetOpacity(opacity);
+    target->FillEllipse(D2D1::Ellipse(shape.center, radius, radius), radial.Get());
+  }
+
   ID2D1Factory* factory;
   ID2D1RenderTarget* target;
   ComPtr<ID2D1SolidColorBrush> brush;
+  ComPtr<ID2D1SolidColorBrush> accent;
   ComPtr<ID2D1StrokeStyle> roundStroke;
 };
 
@@ -208,6 +312,55 @@ void drawVolumeNumber(Painter& painter, IDWriteTextFormat* numberFormat, const F
   painter.text(std::to_wstring(frame.volume), pill, numberFormat, outlineColor, frame.knobShown);
 }
 
+// Only the glow, the bloom and the core's whiteness follow the ebb's brightness; the hue holds.
+void drawUsageLight(Painter& painter, const Frame& frame) {
+  const UsageLight& usage = frame.usage;
+  if (usage.shown <= 0.0f) {
+    return;
+  }
+  const D2D1_POINT_2F center = D2D1::Point2F(ledX, ledY);
+  if (!usage.percent) {
+    painter.ellipse(center, unknownRadius, unknownRadius, outlineColor, usage.shown);
+    painter.ellipse(center, unknownRadius - unknownRing, unknownRadius - unknownRing, shellColor, usage.shown);
+    return;
+  }
+  const D2D1_COLOR_F& light = lightOf(usage.band);
+  const float brightness = usage.brightness;
+  const float lit = usage.lit * usage.shown;
+  if (lit > 0.0f) {
+    painter.glow(center, ledRadius * 1.6f, 6.5f * (0.85f + 0.15f * brightness), 0.75f * glowGain * brightness, light, lit);
+    painter.glow(center, ledRadius * 1.1f, 2.4f, glowGain * brightness, light, lit);
+  }
+  painter.ellipse(center, ledRadius, ledRadius, outlineColor, usage.shown);
+  const float core = ledRadius - ledRing;
+  if (usage.lit < 1.0f) {
+    painter.shine(center, core, mixed(unlitColor, white, 0.12f), unlitColor, usage.shown);
+  }
+  if (lit > 0.0f) {
+    painter.shine(center, core, mixed(light, white, 0.7f * (0.55f + 0.45f * brightness)), mixed(light, black, 0.05f), lit);
+  }
+}
+
+void drawUsagePill(Painter& painter, const Lettering& lettering, const Frame& frame, D2D1_POINT_2F led) {
+  const UsageLight& usage = frame.usage;
+  const std::wstring label = L"Week ";
+  const std::wstring value = usage.percent ? std::to_wstring(*usage.percent) + L"%" : L"n/a";
+  const std::wstring words = label + value;
+  constexpr float pillHeight = 26.0f;
+  constexpr float padding = 10.0f;
+  ComPtr<IDWriteTextLayout> layout;
+  check(lettering.factory->CreateTextLayout(words.c_str(), static_cast<UINT32>(words.size()), lettering.label, 400.0f, pillHeight,
+    &layout), "lay out the usage");
+  const DWRITE_TEXT_RANGE valueRange{static_cast<UINT32>(label.size()), static_cast<UINT32>(value.size())};
+  check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, valueRange), "embolden the usage");
+  DWRITE_TEXT_METRICS metrics{};
+  check(layout->GetMetrics(&metrics), "measure the usage");
+  const float left = led.x + 21.0f;
+  const D2D1_RECT_F pill = D2D1::RectF(left, led.y - pillHeight / 2.0f, left + metrics.width + 2.0f * padding, led.y + pillHeight / 2.0f);
+  painter.pill(pill, shellColor, usage.pinned ? outlineColor : knobInkColor, usage.pinned ? 2.6f : 1.8f, usage.pill);
+  painter.layout(layout.Get(), D2D1::Point2F(left + padding, pill.top), valueRange, outlineColor, inkOf(usage), usage.pill);
+}
+
 void drawEye(Painter& painter, const Frame& frame) {
   if (frame.powerButton) {
     drawPowerButton(painter, frame);
@@ -238,8 +391,16 @@ D2D1_POINT_2F knobPoint(const Frame& frame, float scale) {
   return onCanvas(frame, scale, D2D1::Point2F(knobX, knobY));
 }
 
-void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, IDWriteTextFormat* numberFormat, const Frame& frame,
-    float scale) {
+bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
+  D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
+  if (!toHead.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F onHead = toHead.TransformPoint(canvasPoint);
+  return onHead.x >= usagePanel.left && onHead.x <= usagePanel.right && onHead.y >= usagePanel.top && onHead.y <= usagePanel.bottom;
+}
+
+void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lettering& lettering, const Frame& frame, float scale) {
   Painter painter(factory, target);
   const auto ground = D2D1::Matrix3x2F::Scale(scale, scale);
   const auto world = D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * ground;
@@ -257,15 +418,19 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, IDWriteText
   painter.ellipse(D2D1::Point2F(knobX, knobY), knobReach, knobReach, shadowColor, 2.0f / 255.0f);
   painter.box(78.0f, 244.0f, 322.0f, 276.0f, 13.0f, shellColor, 8.0f);
   painter.box(292.0f, 80.0f, 356.0f, 240.0f, 24.0f, shadeColor, 8.0f);
+  drawUsageLight(painter, frame);
   painter.box(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, shellColor, 10.0f);
   drawMouth(painter, frame);
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
   drawEye(painter, frame);
   drawKnob(painter, frame);
 
+  target->SetTransform(world);
   if (frame.knobShown > 0.0f) {
-    target->SetTransform(world);
-    drawVolumeNumber(painter, numberFormat, frame, head.TransformPoint(D2D1::Point2F(knobX, knobY)));
+    drawVolumeNumber(painter, lettering.number, frame, head.TransformPoint(D2D1::Point2F(knobX, knobY)));
+  }
+  if (frame.usage.pill > 0.0f) {
+    drawUsagePill(painter, lettering, frame, head.TransformPoint(D2D1::Point2F(ledX, ledY)));
   }
   target->SetTransform(D2D1::Matrix3x2F::Identity());
 }

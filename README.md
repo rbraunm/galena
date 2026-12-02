@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), and installing a build (`deploy.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), and the plan usage the light shows (`usage.py`, fed by the status line `statusLine.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -37,12 +37,17 @@ Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. 
 With a settings file that names a session, `galena.exe` keeps one Claude Code session alive. A shortcut to the
 installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes to have both at sign-in.
 
-`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume` in it,
-Galena is a body only; any other key makes it keep a session, and then `home` is required.
+`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume` and the
+`usage` keys in it, Galena is a body only; any other key makes it keep a session, and then `home` is required.
 
 | Key | Is |
 |---|---|
 | `volume` | the loudness of Galena's voice, a whole number from 0 to 200; 100, the voice as recorded, when left out. The knob writes it |
+| `usageAmberAt`, `usageRedAt` | where the usage light turns amber and red: whole numbers, amber from 1 to 99 and red above it, at most 100; 75 and 90 when left out |
+| `usageEbb` | `on` or `off`: whether an amber or red light breathes; `on` when left out |
+| `usageReducedMotion` | `system`, `on` or `off`: `on` holds the light still; `system`, the default, follows Windows' **Show animations in Windows** |
+| `usageCalmVisible` | `on` or `off`: whether the light shows, dim and unlit, below amber when the pointer is away; `on` when left out |
+| `usageHoldSeconds` | how long a usage sent to the body holds before it becomes unknown, 1 to 86400; 600 when left out |
 | `home` | the folder the session runs in; required |
 | `claude` | the `claude.exe` to run; found on the PATH when left out |
 | `name` | the session's name in claude.ai/code; `Galena` when left out |
@@ -135,16 +140,50 @@ times, 12 dB up). Recordings already peak close to full scale, so above 100 a li
 gain dips over the 2 ms before a peak to what the peak allows and comes back over 80 ms, so a boosted line is louder
 and more even rather than clipped. A turn while a line is playing is heard within a fifth of a second.
 
+### Usage light
+
+A small LED on the side panel, above the knob, shows how much of the week's Claude plan usage is spent. Below
+`usageAmberAt` (75%) it is a dim, unlit dot; from there it lights amber, and from `usageRedAt` (90%) red. An amber or red
+light breathes, gently and a little deeper and faster as the week fills, though never below half its brightness and
+never changing its colour. It holds still at its mean brightness under reduced motion, with `usageEbb=off`, and while
+Galena is dormant. An unknown usage shows nothing at rest.
+
+Pointing at the side panel above the knob lights the LED and shows `Week n%` beside it (`Week n/a` when the usage is
+not known). A click there pins it, with a darker edge; a second click unpins it, and it fades once the pointer leaves.
+A press that moves past Windows' drag threshold moves the body as anywhere else, and is not a click.
+
+The body does not find the usage itself; a client sends it with the `usage` command, and a value not sent again within
+`usageHoldSeconds` becomes unknown, so a client that has stopped leaves no stale number. The usage is not kept in the
+settings file. It comes from Claude Code:
+
+- **The status line** (`python -m galenaClient.statusLine [snapshot]`) reads the data Claude Code gives a status line,
+  writes the seven-day window's `used_percentage` and `resets_at` to a snapshot, `%LOCALAPPDATA%\galena\usage.json` by
+  default, and prints a short line such as `Opus | week 41%`. Data without a seven-day window leaves the snapshot alone.
+  It is installed in Claude Code's `settings.json`:
+
+  ```json
+  "statusLine": {
+    "type": "command",
+    "command": "~/git/github/rbraunm/galena/.venv/Scripts/python.exe -m galenaClient.statusLine"
+  }
+  ```
+- **Galena's tools** keep the body on the snapshot while they run: they read it every 5 seconds, send a change at once
+  and the value again every minute. A snapshot older than 30 minutes, or one whose week has already reset, is sent as
+  unknown; one that cannot be read is sent as unknown and reported on the tools' error output.
+- `python -m galenaClient pushUsage [snapshot]` sends the snapshot once.
+
+### Options
+
 | Option | Does |
 |---|---|
 | `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
 | `--pipe <name>` | the pipe to answer on; `galena` by default |
 | `--place <file>` | where the body keeps its place on the desktop; `%LOCALAPPDATA%\galena\place.txt` by default. A place off every screen gives way to the bottom right |
-| `--settings <file>` | the session's settings; `%LOCALAPPDATA%\galena\settings.txt` by default |
+| `--settings <file>` | the session's settings; `%LOCALAPPDATA%\galena\settings.txt` by default. With `--render`, the usage keys it holds shape the picture |
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usage <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usage` sets the usage light (unknown by default), `--hover` shows it as under the pointer, `--pinned` as pinned; `--seconds` is also where the light is in its breath |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
@@ -171,6 +210,8 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `stop` | `ok` | cuts off the line and drops the queue |
 | `volume` | `ok <0-200>` | the voice's volume, as the knob shows it |
 | `volume <0-200>` | `ok` | turns the knob to that volume and keeps it in the settings file |
+| `usage` | `ok <0-100 or unknown>` | the week's plan usage, as the usage light shows it |
+| `usage <0-100 or unknown>` | `ok` | sets the usage light, for `usageHoldSeconds`; it is not kept |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

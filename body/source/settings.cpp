@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <vector>
@@ -21,15 +22,60 @@ std::string keyOf(const std::string& line) {
   return equals == std::string::npos ? std::string() : trimmed(line.substr(0, equals));
 }
 
+int boundedNumber(const std::string& subject, const std::string& text, int lowest, int highest) {
+  const bool digits = !text.empty() && text.size() <= 6
+    && std::all_of(text.begin(), text.end(), [](char character) { return std::isdigit(static_cast<unsigned char>(character)) != 0; });
+  if (!digits || std::stoi(text) < lowest || std::stoi(text) > highest) {
+    throw std::runtime_error(subject + " takes a whole number from " + std::to_string(lowest) + " to " + std::to_string(highest)
+      + ", not \"" + text + "\"");
+  }
+  return std::stoi(text);
+}
+
+bool onOrOff(const std::string& key, const std::string& value) {
+  if (value != "on" && value != "off") {
+    throw std::runtime_error("the setting " + key + " takes on or off, not \"" + value + "\"");
+  }
+  return value == "on";
+}
+
+ReducedMotion reducedMotionSetting(const std::string& value) {
+  if (value == "system") {
+    return ReducedMotion::system;
+  }
+  if (value == "on") {
+    return ReducedMotion::on;
+  }
+  if (value == "off") {
+    return ReducedMotion::off;
+  }
+  throw std::runtime_error("the setting usageReducedMotion takes system, on or off, not \"" + value + "\"");
+}
+
+bool readUsageSetting(UsageSettings& usage, const std::string& key, const std::string& value) {
+  const std::string subject = "the setting " + key;
+  if (key == "usageAmberAt") {
+    usage.amberAt = boundedNumber(subject, value, 1, 99);
+  } else if (key == "usageRedAt") {
+    usage.redAt = boundedNumber(subject, value, 2, 100);
+  } else if (key == "usageEbb") {
+    usage.ebb = onOrOff(key, value);
+  } else if (key == "usageReducedMotion") {
+    usage.reducedMotion = reducedMotionSetting(value);
+  } else if (key == "usageCalmVisible") {
+    usage.calmVisible = onOrOff(key, value);
+  } else if (key == "usageHoldSeconds") {
+    usage.holdSeconds = boundedNumber(subject, value, 1, 86400);
+  } else {
+    return false;
+  }
+  return true;
+}
+
 }
 
 int volumeNumber(const std::string& subject, const std::string& text) {
-  const bool digits = !text.empty() && text.size() <= 3
-    && std::all_of(text.begin(), text.end(), [](char character) { return std::isdigit(static_cast<unsigned char>(character)) != 0; });
-  if (!digits || std::stoi(text) > loudestVolume) {
-    throw std::runtime_error(subject + " takes a whole number from 0 to " + std::to_string(loudestVolume) + ", not \"" + text + "\"");
-  }
-  return std::stoi(text);
+  return boundedNumber(subject, text, 0, loudestVolume);
 }
 
 Settings readSettings(const std::filesystem::path& path) {
@@ -43,6 +89,7 @@ Settings readSettings(const std::filesystem::path& path) {
   }
   std::vector<SettingsEntry> sessionEntries;
   bool volumeSeen = false;
+  std::set<std::string> usageKeysSeen;
   std::istringstream lines(*text);
   std::string line;
   while (std::getline(lines, line)) {
@@ -56,6 +103,15 @@ Settings readSettings(const std::filesystem::path& path) {
     }
     const std::string key = trimmed(line.substr(0, equals));
     const std::string value = trimmed(line.substr(equals + 1));
+    if (key.starts_with("usage")) {
+      if (!usageKeysSeen.insert(key).second) {
+        throw std::runtime_error("the settings name " + key + " twice");
+      }
+      if (!readUsageSetting(settings.usage, key, value)) {
+        throw std::runtime_error("the settings do not know the key \"" + key + "\"");
+      }
+      continue;
+    }
     if (key != "volume") {
       sessionEntries.emplace_back(key, value);
       continue;
@@ -65,6 +121,10 @@ Settings readSettings(const std::filesystem::path& path) {
     }
     settings.volume = volumeNumber("the setting volume", value);
     volumeSeen = true;
+  }
+  if (settings.usage.redAt <= settings.usage.amberAt) {
+    throw std::runtime_error("the setting usageRedAt (" + std::to_string(settings.usage.redAt)
+      + ") must be greater than usageAmberAt (" + std::to_string(settings.usage.amberAt) + ")");
   }
   if (!sessionEntries.empty()) {
     settings.session = sessionSettings(sessionEntries);

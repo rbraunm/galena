@@ -4,6 +4,8 @@
 #include <string>
 #include <string_view>
 
+#include "usage.h"
+
 struct MoodPose {
   const char* name;
   float tiltDegrees;
@@ -45,6 +47,7 @@ struct Frame {
   bool powerButton = false;
   int volume = 100;
   float knobShown = 0.0f;
+  UsageLight usage;
 };
 
 const MoodPose* findMood(std::string_view name);

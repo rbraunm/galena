@@ -28,7 +28,9 @@ class Surface {
   Microsoft::WRL::ComPtr<ID2D1Factory> factory;
   Microsoft::WRL::ComPtr<IWICBitmap> bitmap;
   Microsoft::WRL::ComPtr<ID2D1RenderTarget> target;
+  Microsoft::WRL::ComPtr<IDWriteFactory> writing;
   Microsoft::WRL::ComPtr<IDWriteTextFormat> numberFormat;
+  Microsoft::WRL::ComPtr<IDWriteTextFormat> labelFormat;
   HDC memoryDC = nullptr;
   HBITMAP section = nullptr;
   HGDIOBJ replaced = nullptr;

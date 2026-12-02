@@ -6,9 +6,11 @@
 
 #include "session.h"
 #include "speech.h"
+#include "usage.h"
 
 struct Settings {
   int volume = recordedVolume;
+  UsageSettings usage;
   std::optional<SessionSettings> session;
 };
 

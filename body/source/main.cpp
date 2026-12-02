@@ -34,6 +34,7 @@ constexpr UINT loginMenuItem = 2;
 constexpr int volumePerWheelNotch = 5;
 constexpr float volumePerDragPixel = 1.0f;
 constexpr float knobLingerSeconds = 1.2f;
+constexpr float usagePillFadeSeconds = 0.3f;
 const wchar_t* const windowClassName = L"galenaBody";
 
 struct Options {
@@ -53,6 +54,9 @@ struct Options {
   float renderSeconds = 0.0f;
   int volume = recordedVolume;
   bool renderTurning = false;
+  std::optional<int> renderUsage;
+  bool renderHover = false;
+  bool renderPinned = false;
   std::wstring mixPath;
   std::wstring mixInto;
 };
@@ -117,6 +121,14 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderTurning = true;
       continue;
     }
+    if (name == L"--hover") {
+      options.renderHover = true;
+      continue;
+    }
+    if (name == L"--pinned") {
+      options.renderPinned = true;
+      continue;
+    }
     if (index + 1 >= count) {
       throw std::runtime_error("unknown option or missing value: " + narrow(name));
     }
@@ -141,6 +153,8 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderSeconds = numberOption(name, value, 0.0f, 86400.0f);
     } else if (name == L"--volume") {
       options.volume = volumeNumber("--volume", narrow(value));
+    } else if (name == L"--usage") {
+      options.renderUsage = usageValue("--usage", narrow(value));
     } else if (name == L"--mix") {
       options.mixPath = value;
     } else if (name == L"--into") {
@@ -309,6 +323,8 @@ class Body {
         } else {
           grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
           dragging = true;
+          pressStart = cursor;
+          draggedPastThreshold = !onUsage(lParam);
         }
         SetCapture(target);
         return 0;
@@ -316,7 +332,11 @@ class Body {
       case WM_MOUSEMOVE: {
         POINT cursor{};
         GetCursorPos(&cursor);
-        if (dragging) {
+        if (dragging && !draggedPastThreshold) {
+          draggedPastThreshold = std::abs(cursor.x - pressStart.x) > GetSystemMetrics(SM_CXDRAG)
+            || std::abs(cursor.y - pressStart.y) > GetSystemMetrics(SM_CYDRAG);
+        }
+        if (dragging && draggedPastThreshold) {
           position = POINT{cursor.x - grabOffset.x, cursor.y - grabOffset.y};
         }
         if (turning) {
@@ -328,11 +348,13 @@ class Body {
           watchingLeave = TrackMouseEvent(&leave) != 0;
         }
         overKnob = onKnob(lParam);
+        overUsage = !overKnob && onUsage(lParam);
         return 0;
       }
       case WM_MOUSELEAVE:
         watchingLeave = false;
         overKnob = false;
+        overUsage = false;
         return 0;
       case WM_MOUSEWHEEL: {
         const POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
@@ -358,7 +380,9 @@ class Body {
         return DefWindowProcW(target, message, wParam, lParam);
       }
       case WM_LBUTTONUP:
-        if (dragging) {
+        if (dragging && !draggedPastThreshold) {
+          usagePinned = !usagePinned;
+        } else if (dragging) {
           writePlace(options.placePath, position);
         }
         if (pressing && onPowerButton(lParam)) {
@@ -414,6 +438,12 @@ class Body {
     const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - knobAt.y;
     const float reach = knobReach * pixelScale;
     return x * x + y * y <= reach * reach;
+  }
+
+  bool onUsage(LPARAM clientPoint) const {
+    const D2D1_POINT_2F point = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(clientPoint))),
+      static_cast<float>(static_cast<short>(HIWORD(clientPoint))));
+    return !onKnob(clientPoint) && onUsagePanel(shownFrame, pixelScale, point);
   }
 
   void setVolume(int next) {
@@ -550,6 +580,14 @@ class Body {
       setVolume(next);
       return "ok";
     }
+    if (verb == "usage") {
+      if (rest.empty()) {
+        return "ok " + (usagePercent ? std::to_string(*usagePercent) : std::string("unknown"));
+      }
+      usagePercent = usageValue("usage", rest);
+      usageSetAt = std::chrono::steady_clock::now();
+      return "ok";
+    }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
     }
@@ -586,6 +624,29 @@ class Body {
     speaking = true;
   }
 
+  // A value not refreshed within the hold becomes unknown, so a client that has gone leaves no stale number behind.
+  UsageLight advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool awake) {
+    const UsageSettings& chosen = settings.usage;
+    if (usagePercent && std::chrono::duration<float>(now - usageSetAt).count() > static_cast<float>(chosen.holdSeconds)) {
+      usagePercent.reset();
+      if (journal) {
+        journal->write("INFO", "the usage was not refreshed for " + std::to_string(chosen.holdSeconds) + " seconds; it is unknown now");
+      }
+    }
+    const bool moving = chosen.ebb && awake && !motionReduced(chosen);
+    float brightness = 1.0f;
+    if (usagePercent) {
+      const UsageEbb ebb = usageEbb(*usagePercent, chosen);
+      if (moving && ebb.period > 0.0f) {
+        usagePhase = std::fmod(usagePhase + elapsed / ebb.period, 1.0f);
+      }
+      brightness = ebbBrightness(ebb, usagePhase, moving);
+    }
+    const bool pillWanted = overUsage || usagePinned;
+    usagePill = pillWanted ? std::min(1.0f, usagePill + elapsed * 8.0f) : std::max(0.0f, usagePill - elapsed / usagePillFadeSeconds);
+    return usageLight(usagePercent, chosen, brightness, usagePill, usagePinned);
+  }
+
   void tick() {
     try {
       const auto now = std::chrono::steady_clock::now();
@@ -608,7 +669,8 @@ class Body {
       if (!speaking) {
         animator.setMood(*restingMood);
       }
-      animator.setAwake(speaking || std::string_view(link->name) == "ready");
+      const bool awake = speaking || std::string_view(link->name) == "ready";
+      animator.setAwake(awake);
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
       frame.powerButton = wantsPress;
@@ -617,8 +679,10 @@ class Body {
       knobShown = knobWanted ? std::min(1.0f, knobShown + elapsed * 8.0f) : std::max(0.0f, knobShown - elapsed * 3.0f);
       frame.volume = volume;
       frame.knobShown = knobShown;
+      frame.usage = advanceUsage(now, elapsed, awake);
       buttonPoint = powerButtonPoint(frame, pixelScale);
       knobAt = knobPoint(frame, pixelScale);
+      shownFrame = frame;
       surface.draw(frame, pixelScale);
       if (!options.hidden) {
         surface.present(window, position);
@@ -644,7 +708,16 @@ class Body {
   bool wantsPress = false;
   bool turning = false;
   bool overKnob = false;
+  bool overUsage = false;
+  bool usagePinned = false;
+  bool draggedPastThreshold = true;
   bool watchingLeave = false;
+  std::optional<int> usagePercent;
+  std::chrono::steady_clock::time_point usageSetAt;
+  float usagePhase = 0.0f;
+  float usagePill = 0.0f;
+  POINT pressStart{};
+  Frame shownFrame;
   int volume = recordedVolume;
   int turnStartVolume = recordedVolume;
   long turnStartY = 0;
@@ -671,6 +744,16 @@ void renderStill(const Options& options) {
   frame.powerButton = options.renderButton;
   frame.volume = options.volume;
   frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
+  const UsageSettings chosen = options.settingsPath.empty() ? UsageSettings{} : readSettings(options.settingsPath).usage;
+  const bool shown = options.renderHover || options.renderPinned;
+  float brightness = 1.0f;
+  if (options.renderUsage) {
+    const UsageEbb ebb = usageEbb(*options.renderUsage, chosen);
+    const bool moving = chosen.ebb && !options.renderAsleep && !motionReduced(chosen);
+    const float phase = ebb.period > 0.0f ? std::fmod(options.renderSeconds / ebb.period, 1.0f) : 0.0f;
+    brightness = ebbBrightness(ebb, phase, moving);
+  }
+  frame.usage = usageLight(options.renderUsage, chosen, brightness, shown ? 1.0f : 0.0f, options.renderPinned);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

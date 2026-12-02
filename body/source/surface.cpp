@@ -16,13 +16,15 @@ Surface::Surface(int pixelWidth, int pixelHeight) : width(pixelWidth), height(pi
   const auto properties = D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.0f, 96.0f);
   check(factory->CreateWicBitmapRenderTarget(bitmap.Get(), properties, &target), "create the render target");
-  ComPtr<IDWriteFactory> writing;
   check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(writing.GetAddressOf())),
     "create the text factory");
   check(writing->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_STRETCH_NORMAL, 18.0f, L"en-us", &numberFormat), "create the number's text format");
   check(numberFormat->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER), "centre the number");
   check(numberFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER), "centre the number");
+  check(writing->CreateTextFormat(L"Segoe UI", nullptr, DWRITE_FONT_WEIGHT_REGULAR, DWRITE_FONT_STYLE_NORMAL,
+    DWRITE_FONT_STRETCH_NORMAL, 15.0f, L"en-us", &labelFormat), "create the label's text format");
+  check(labelFormat->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER), "centre the label");
 
   BITMAPINFO info{};
   info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -59,7 +61,7 @@ Surface::~Surface() {
 void Surface::draw(const Frame& frame, float scale) {
   target->BeginDraw();
   target->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-  drawCharacter(factory.Get(), target.Get(), numberFormat.Get(), frame, scale);
+  drawCharacter(factory.Get(), target.Get(), Lettering{writing.Get(), numberFormat.Get(), labelFormat.Get()}, frame, scale);
   check(target->EndDraw(), "draw the frame");
 }
 

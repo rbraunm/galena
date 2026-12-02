@@ -145,7 +145,7 @@ class StillRender(unittest.TestCase):
     with open(path, "rb") as picture:
       header = picture.read(24)
     self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
-    self.assertEqual(struct.unpack(">II", header[16:24]), (252, 264))
+    self.assertEqual(struct.unpack(">II", header[16:24]), (282, 264))
 
   def testRenderInAnUnknownMoodWritesNothing(self):
     path = os.path.join(self.folder.name, "grumpy.png")
