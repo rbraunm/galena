@@ -13,7 +13,6 @@ struct UsageSettings {
   int redAt = 90;
   bool ebb = true;
   ReducedMotion reducedMotion = ReducedMotion::system;
-  bool calmVisible = true;
   int holdSeconds = 600;
 };
 
@@ -26,7 +25,6 @@ struct UsageLight {
   std::optional<int> percent;
   UsageBand band = UsageBand::calm;
   float brightness = 1.0f;
-  float lit = 0.0f;
   float shown = 0.0f;
   float pill = 0.0f;
   bool pinned = false;

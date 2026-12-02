@@ -62,8 +62,7 @@ bool readUsageSetting(UsageSettings& usage, const std::string& key, const std::s
     usage.ebb = onOrOff(key, value);
   } else if (key == "usageReducedMotion") {
     usage.reducedMotion = reducedMotionSetting(value);
-  } else if (key == "usageCalmVisible") {
-    usage.calmVisible = onOrOff(key, value);
+
   } else if (key == "usageHoldSeconds") {
     usage.holdSeconds = boundedNumber(subject, value, 1, 86400);
   } else {

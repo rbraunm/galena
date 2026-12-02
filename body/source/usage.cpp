@@ -83,8 +83,8 @@ float usageBrightness(std::optional<int> percent, const UsageSettings& settings,
   return percent ? ebbBrightness(usageEbb(*percent, settings), phase, moving) : 1.0f;
 }
 
-// The pill follows the pointer alone; pinning keeps the lights themselves showing and lit. While either light is amber
-// or red both are lit, so that their places tell them apart.
+// A light is lit or not shown at all. The pill follows the pointer alone; pinning keeps the lights showing. While
+// either light is amber or red both are lit, so that their places tell them apart.
 UsageLights usageLights(const UsageValues& percents, const UsageSettings& settings, const std::array<float, usageLightCount>& brightness,
     float hover, bool pinned) {
   const bool alerting = std::any_of(percents.begin(), percents.end(),
@@ -103,8 +103,7 @@ UsageLights usageLights(const UsageValues& percents, const UsageSettings& settin
       continue;
     }
     light.band = usageBand(*percent, settings);
-    light.lit = alerting ? 1.0f : revealed;
-    light.shown = alerting || settings.calmVisible ? 1.0f : revealed;
+    light.shown = alerting ? 1.0f : revealed;
   }
   return lights;
 }

@@ -43,7 +43,6 @@ constexpr D2D1_RECT_F usagePanel = {325.0f, 84.0f, 360.0f, 184.0f};
 const D2D1_COLOR_F calmLight = D2D1::ColorF(0x64b9ff);
 const D2D1_COLOR_F amberLight = D2D1::ColorF(0xffb61c);
 const D2D1_COLOR_F redLight = D2D1::ColorF(0xe8262a);
-const D2D1_COLOR_F unlitColor = D2D1::ColorF(0x2e2923);
 const D2D1_COLOR_F amberInk = D2D1::ColorF(0xa06200);
 const D2D1_COLOR_F redInk = D2D1::ColorF(0xb2261e);
 const D2D1_COLOR_F unknownInk = D2D1::ColorF(0xa59c8a);
@@ -336,20 +335,12 @@ void drawUsageLight(Painter& painter, const UsageLight& usage, D2D1_POINT_2F cen
   }
   const D2D1_COLOR_F& light = lightOf(usage.band);
   const float brightness = usage.brightness;
-  const float lit = usage.lit * usage.shown;
-  if (lit > 0.0f) {
-    painter.glow(center, ledRadius * 1.6f, 6.5f * (0.85f + 0.15f * brightness), 0.75f * glowGain * brightness, light, lit);
-    painter.glow(center, ledRadius * 1.1f, 2.4f, glowGain * brightness, light, lit);
-  }
+  painter.glow(center, ledRadius * 1.6f, 6.5f * (0.85f + 0.15f * brightness), 0.75f * glowGain * brightness, light, usage.shown);
+  painter.glow(center, ledRadius * 1.1f, 2.4f, glowGain * brightness, light, usage.shown);
   drawPinMark(painter, usage, center, ledRadius);
   painter.ellipse(center, ledRadius, ledRadius, outlineColor, usage.shown);
-  const float core = ledRadius - ledRing;
-  if (usage.lit < 1.0f) {
-    painter.shine(center, core, mixed(unlitColor, white, 0.12f), unlitColor, usage.shown);
-  }
-  if (lit > 0.0f) {
-    painter.shine(center, core, mixed(light, white, 0.7f * (0.55f + 0.45f * brightness)), mixed(light, black, 0.05f), lit);
-  }
+  painter.shine(center, ledRadius - ledRing, mixed(light, white, 0.7f * (0.55f + 0.45f * brightness)), mixed(light, black, 0.05f),
+    usage.shown);
 }
 
 void drawUsagePill(Painter& painter, const Lettering& lettering, const UsageLight& usage, const std::wstring& label, D2D1_POINT_2F led) {

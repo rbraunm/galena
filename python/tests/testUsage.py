@@ -133,7 +133,7 @@ class UsageCommand(Folder):
     self.assertEqual(running.within(3, "usage", "week=unknown fable=unknown"), "week=unknown fable=unknown")
 
   def testUsageSettingsAloneKeepNoSession(self):
-    running = self.startBody("usageAmberAt=60\nusageRedAt=70\nusageEbb=off\nusageReducedMotion=on\nusageCalmVisible=off\n")
+    running = self.startBody("usageAmberAt=60\nusageRedAt=70\nusageEbb=off\nusageReducedMotion=on\n")
     self.assertEqual(running.send("link"), "down")
     self.assertEqual(running.send("button"), "hidden")
 
@@ -161,14 +161,15 @@ class UsageSettings(Folder):
 
   def testSwitchesTakeOnlyTheirWords(self):
     self.assertEqual(self.refusedStart("usageEbb=yes\n"), (1, 'galena: the setting usageEbb takes on or off, not "yes"'))
-    self.assertEqual(self.refusedStart("usageCalmVisible=1\n"), (1, 'galena: the setting usageCalmVisible takes on or off, not "1"'))
+    self.assertEqual(self.refusedStart("usageEbb=1\n"), (1, 'galena: the setting usageEbb takes on or off, not "1"'))
     self.assertEqual(self.refusedStart("usageReducedMotion=maybe\n"),
       (1, 'galena: the setting usageReducedMotion takes system, on or off, not "maybe"'))
     self.assertEqual(self.refusedStart("usageHoldSeconds=0\n"),
       (1, 'galena: the setting usageHoldSeconds takes a whole number from 1 to 86400, not "0"'))
 
   def testAnUnknownOrRepeatedUsageKeyStopsTheBody(self):
-    self.assertEqual(self.refusedStart("usageColour=red\n"), (1, 'galena: the settings do not know the key "usageColour"'))
+    for key in ("usageColour", "usageCalmVisible"):
+      self.assertEqual(self.refusedStart(f"{key}=on\n"), (1, f'galena: the settings do not know the key "{key}"'))
     self.assertEqual(self.refusedStart("usageEbb=on\nusageEbb=off\n"), (1, "galena: the settings name usageEbb twice"))
 
 
@@ -191,9 +192,9 @@ class RenderedUsage(Folder):
     self.assertGreater(length(towardGlow), 20, light.name)
     self.assertGreater(sum(a * b for a, b in zip(towardLight, towardGlow)) / (length(towardLight) * length(towardGlow)), 0.9, light.name)
 
-  def assertUnlit(self, picture, light):
-    self.assertTrue(all(channel < 80 for channel in picture.pixel(*light.core)[:3]), light.name)
-    self.assertEqual(picture.pixel(*light.glow), shadeColor, light.name)
+  def assertNotShown(self, picture, light):
+    for point in (light.center, light.core, light.ring, light.glow):
+      self.assertEqual(picture.pixel(*point), shadeColor, light.name)
 
   def assertNoPill(self, picture, light):
     self.assertEqual(picture.pixel(*light.insidePill), transparent, light.name)
@@ -205,10 +206,10 @@ class RenderedUsage(Folder):
       self.assertEqual(picture.pixel(*light.center), shadeColor)
       self.assertNoPill(picture, light)
 
-  def testBothCalmAtRestAreDimUnlitLightsWithoutPills(self):
+  def testBothCalmAtRestShowNothing(self):
     picture = self.render("--usageWeek", "42", "--usageFable", "30")
     for light in (week, fable):
-      self.assertUnlit(picture, light)
+      self.assertNotShown(picture, light)
       self.assertNoPill(picture, light)
 
   def testEitherAlertLightsBothInTheirOwnColoursWithoutPills(self):
@@ -250,7 +251,7 @@ class RenderedUsage(Folder):
     self.assertLitIn(self.render("--usageWeek", "40", settings=settings), "amber")
     self.assertLitIn(self.render("--usageWeek", "60", settings=settings), "red")
     self.assertLitIn(self.render("--usageFable", "60", settings=settings), "red", fable)
-    self.assertUnlit(self.render("--usageWeek", "74", "--usageFable", "74"), week)
+    self.assertNotShown(self.render("--usageWeek", "74", "--usageFable", "74"), week)
     self.assertLitIn(self.render("--usageWeek", "75"), "amber")
     self.assertLitIn(self.render("--usageWeek", "90"), "red")
 
@@ -287,12 +288,11 @@ class RenderedUsage(Folder):
     self.assertEqual(picture.pixel(*week.glow), shadeColor)
     self.assertNoPill(picture, week)
 
-  def testWithCalmVisibleOffACalmLightIsHiddenUntilHoveredPinnedOrAlerting(self):
-    settings = "usageReducedMotion=off\nusageCalmVisible=off\n"
-    self.assertEqual(self.render("--usageWeek", "42", settings=settings).pixel(*week.center), shadeColor)
-    self.assertLitIn(self.render("--usageWeek", "42", "--hover", settings=settings), "calm")
-    self.assertLitIn(self.render("--usageWeek", "42", "--pinned", settings=settings), "calm")
-    self.assertLitIn(self.render("--usageWeek", "42", "--usageFable", "82", settings=settings), "calm")
+  def testACalmLightShowsItsDotAndGlowTogetherOnlyWhenHoveredPinnedOrAlerting(self):
+    self.assertNotShown(self.render("--usageWeek", "42"), week)
+    self.assertLitIn(self.render("--usageWeek", "42", "--hover"), "calm")
+    self.assertLitIn(self.render("--usageWeek", "42", "--pinned"), "calm")
+    self.assertLitIn(self.render("--usageWeek", "42", "--usageFable", "82"), "calm")
 
   def testTheEbbDimsTheGlowAndNeverChangesTheHue(self):
     halfPeriod = (3.0 - 0.6 * 0.4) / 2

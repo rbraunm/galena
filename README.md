@@ -46,7 +46,6 @@ installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes t
 | `usageAmberAt`, `usageRedAt` | where a usage light turns amber and red, for both lights: whole numbers, amber from 1 to 99 and red above it, at most 100; 75 and 90 when left out |
 | `usageEbb` | `on` or `off`: whether an amber or red light breathes; `on` when left out |
 | `usageReducedMotion` | `system`, `on` or `off`: `on` holds the lights still; `system`, the default, follows Windows' **Show animations in Windows** |
-| `usageCalmVisible` | `on` or `off`: whether the lights show, dim and unlit, while both are below amber and the pointer is away; `on` when left out |
 | `usageHoldSeconds` | how long each usage value sent to the body holds before it becomes unknown, 1 to 86400; 600 when left out |
 | `home` | the folder the session runs in; required |
 | `claude` | the `claude.exe` to run; found on the PATH when left out |
@@ -143,16 +142,18 @@ and more even rather than clipped. A turn while a line is playing is heard withi
 ### Usage lights
 
 Two small LEDs on the side panel, above the knob, show how much of the Claude plan's weekly limits is spent: **Week**
-(all models) on top, **Fable** (the Fable model's own weekly limit) below it. Below `usageAmberAt` (75%) a light is a
-dim, unlit dot; from there it lights amber, and from `usageRedAt` (90%) red. While either is amber or red both are lit,
-each in its own colour, so their places tell them apart. An amber or red light breathes on its own value, gently and a
+(all models) on top, **Fable** (the Fable model's own weekly limit) below it. A light is either lit, its dot and glow
+together, or not shown at all. Below `usageAmberAt` (75%) it shows blue, and only while pointed at or pinned; from there
+it lights amber on its own, and from `usageRedAt` (90%) red. While either is amber or red both are lit, each in its own
+colour, so their places tell them apart. An amber or red light breathes on its own value, gently and a
 little deeper and faster as its week fills, though never below half its brightness and never changing its colour. The
 lights hold still at their mean brightness under reduced motion, with `usageEbb=off`, and while Galena is dormant. A
 value that is not known is never taken as zero: its light shows nothing at rest.
 
 Pointing at the side panel above the knob lights both and shows `Week n%` and `Fable n%` beside them (`n/a`, with a
 hollow ring for the light, when a value is not known); the words show only while the pointer is there, in every state,
-and fade 300 ms after it leaves. A click there pins the lights: they stay showing and lit, a faint ring around each
+and they and any light shown only for the pointer fade 300 ms after it leaves. A click there pins the lights: they stay
+showing and lit, a faint ring around each
 marks them pinned, and their words take a darker edge while pointed at. A second click unpins them. A press that moves
 past Windows' drag threshold moves the body as anywhere else, and is not a click.
 
