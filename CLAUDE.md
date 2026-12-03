@@ -29,6 +29,9 @@ these are the rules particular to this repo.
 - A check that can fail before a line is recorded runs before it.
 - Nothing is kept by accident. A new line is said once and its recording removed; only `savePhrase` adds to the phrase bank, and only short phrases. There is no cache keyed on what was said.
 - Which phrases a machine has saved is its own tuning. The repo ships none.
+- How a machine says a name is its own tuning too. `%LOCALAPPDATA%\galena\voice.json` names the ElevenLabs
+  pronunciation dictionaries every line is spoken with, at most three. The repo ships none and a clone speaks
+  without any; a dictionary id is not a secret and does not belong in OpenBao.
 
 ## Tests
 - Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own and with its own `--settings`, so they show nothing, play nothing, and leave a running Galena and its session alone. `runningBody.testOptions` gives those options.

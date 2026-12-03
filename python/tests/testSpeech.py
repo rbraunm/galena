@@ -26,7 +26,7 @@ class SpeakingThroughTheBody(unittest.TestCase):
 
   def speaker(self, *answers):
     self.transport = RecordingTransport(answers)
-    return voice.Voice(self.transport)
+    return voice.Voice(self.transport, "galenaTestNoVoiceSettings")
 
   def say(self, text, mood, *answers):
     return speech.say(text, mood, self.speaker(*answers), self.body.pipe)
@@ -55,7 +55,7 @@ class SpeakingThroughTheBody(unittest.TestCase):
 
     transport.send = answerAfterTheBodyQuits
     with self.assertRaises(body.BodyNotRunning):
-      speech.say("Done.", "neutral", voice.Voice(transport), self.body.pipe)
+      speech.say("Done.", "neutral", voice.Voice(transport, "galenaTestNoVoiceSettings"), self.body.pipe)
     self.assertEqual(len(transport.requests), 1)
     self.assertEqual(os.listdir(tempfile.tempdir), [])
 
@@ -137,7 +137,7 @@ class SpeakingWithoutABody(unittest.TestCase):
   def testAMissingBodyIsReportedBeforeAnythingIsMade(self):
     transport = RecordingTransport([])
     with self.assertRaises(body.BodyNotRunning) as raised:
-      speech.say("Done.", "neutral", voice.Voice(transport), "galenaTestNoSuchBody")
+      speech.say("Done.", "neutral", voice.Voice(transport, "galenaTestNoVoiceSettings"), "galenaTestNoSuchBody")
     self.assertEqual(str(raised.exception), "Galena's body is not running (no pipe named galenaTestNoSuchBody)")
     self.assertEqual(transport.requests, [])
 

@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 from unittest import mock
 from urllib.parse import parse_qs, urlsplit
@@ -10,6 +12,8 @@ from galenaClient import voice
 from runningBody import toneSamples
 
 apiKey = "elevenlabs-test-key"
+# No file is there, so a test speaks with no pronunciation dictionary, whatever this machine is tuned to use.
+noSettings = "galenaTestNoVoiceSettings"
 
 
 class RecordingTransport(BaseAdapter):
@@ -43,10 +47,19 @@ class VoiceSynthesis(unittest.TestCase):
     patcher = mock.patch.object(voice, "readSecret", return_value={"apiKey": apiKey})
     self.readSecret = patcher.start()
     self.addCleanup(patcher.stop)
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.folder = folder.name
 
-  def voiceAnswering(self, *answers):
+  def voiceAnswering(self, *answers, settings=noSettings):
     self.transport = RecordingTransport(answers)
-    return voice.Voice(self.transport)
+    return voice.Voice(self.transport, settings)
+
+  def settingsHolding(self, content):
+    path = os.path.join(self.folder, "voice.json")
+    with open(path, "w", encoding="utf-8") as handle:
+      json.dump(content, handle)
+    return path
 
   def testALineIsAskedOfElevenLabsInTheMoodsDelivery(self):
     sound = toneSamples(0.25)
@@ -81,6 +94,48 @@ class VoiceSynthesis(unittest.TestCase):
     with self.assertRaises(voice.VoiceError) as raised:
       speaker.synthesize("Done.", "pleased")
     self.assertEqual(str(raised.exception), "ElevenLabs returned 3 bytes, which is not 16-bit sound")
+
+  def testALineCarriesThePronunciationDictionariesThisMachineIsTunedFor(self):
+    settings = self.settingsHolding({"pronunciationDictionaries": [
+      {"name": "personal", "id": "dictionaryOne", "version": "versionOne"},
+      {"id": "dictionaryTwo", "version": "versionTwo"}]})
+    self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
+    self.assertEqual(json.loads(self.transport.requests[0].body)["pronunciation_dictionary_locators"],
+      [{"pronunciation_dictionary_id": "dictionaryOne", "version_id": "versionOne"},
+       {"pronunciation_dictionary_id": "dictionaryTwo", "version_id": "versionTwo"}])
+
+  def testAMachineWithNoVoiceSettingsAsksForNoDictionary(self):
+    self.voiceAnswering((200, toneSamples(0.1))).synthesize("Done.", "neutral")
+    self.assertNotIn("pronunciation_dictionary_locators", json.loads(self.transport.requests[0].body))
+
+  def testAnEmptyDictionaryListAsksForNoDictionary(self):
+    settings = self.settingsHolding({"pronunciationDictionaries": []})
+    self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
+    self.assertNotIn("pronunciation_dictionary_locators", json.loads(self.transport.requests[0].body))
+
+  def testMoreDictionariesThanElevenLabsTakesIsRefused(self):
+    named = [{"id": f"dictionary{number}", "version": "v"} for number in range(4)]
+    settings = self.settingsHolding({"pronunciationDictionaries": named})
+    with self.assertRaises(voice.VoiceError) as raised:
+      self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
+    self.assertEqual(str(raised.exception),
+      f"ElevenLabs takes 3 pronunciation dictionaries a line, and {settings} names 4")
+    self.assertEqual(self.transport.requests, [])
+
+  def testADictionaryWithoutAVersionIsRefused(self):
+    settings = self.settingsHolding({"pronunciationDictionaries": [{"id": "dictionaryOne"}]})
+    with self.assertRaises(voice.VoiceError) as raised:
+      self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
+    self.assertEqual(str(raised.exception), f"every entry in {settings} field pronunciationDictionaries needs an id "
+      "and a version, and {'id': 'dictionaryOne'} does not")
+
+  def testVoiceSettingsThatAreNotJSONAreRefused(self):
+    settings = os.path.join(self.folder, "voice.json")
+    with open(settings, "w", encoding="utf-8") as handle:
+      handle.write("{not json")
+    with self.assertRaises(voice.VoiceError) as raised:
+      self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
+    self.assertTrue(str(raised.exception).startswith(f"{settings} is not readable JSON: "), raised.exception)
 
 
 if __name__ == "__main__":

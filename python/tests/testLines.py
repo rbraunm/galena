@@ -23,7 +23,7 @@ class RecordedLines(unittest.TestCase):
 
   def record(self, *answers):
     self.transport = RecordingTransport(answers)
-    return lines.recordLines(voice.Voice(self.transport), self.target)
+    return lines.recordLines(voice.Voice(self.transport, "galenaTestNoVoiceSettings"), self.target)
 
   def sound(self, name):
     with wave.open(os.path.join(self.target, name), "rb") as recording:
