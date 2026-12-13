@@ -101,6 +101,17 @@ long as it is speaking.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
   hidden server wrote to its error output.
 
+## Transcript archive
+
+While Galena's tools run they keep a long-term archive of every Claude Code transcript on this machine, since Claude
+Code deletes old transcripts and can rewrite a long one shorter. Each minute they look at every JSONL file under
+`~\.claude\projects` and append its new lines to a gzip file of its own at the same path under
+`%LOCALAPPDATA%\galena\transcripts`, as a new gzip member; `index.json` there records how far each was read. A transcript
+that grew is read on from there; one that shrank or changed at its start is read whole, and only lines not already
+archived, known by their `uuid` or else by their content, are added. A line still being written waits for its newline.
+Nothing in the archive is ever removed, and a transcript deleted from Claude Code stays in it. `logs\archive.log`
+under `%LOCALAPPDATA%\galena` records each pass that added lines. The archive files read as ordinary gzip.
+
 ## Reloading
 
 Neither half needs Claude Code restarted while it is being worked on.

@@ -98,12 +98,12 @@ def logPath():
   return os.path.join(os.environ["LOCALAPPDATA"], "galena", "logs", "usage.log")
 
 
-def keepLog(path):
+def keepLog(path, logger=log):
   os.makedirs(os.path.dirname(path), exist_ok=True)
   handler = logging.handlers.TimedRotatingFileHandler(path, when="midnight", backupCount=90, encoding="utf-8")
   handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-  log.addHandler(handler)
-  log.setLevel(logging.INFO)
+  logger.addHandler(handler)
+  logger.setLevel(logging.INFO)
 
 
 def field(container, name, kinds, where):
