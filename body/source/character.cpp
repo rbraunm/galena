@@ -487,21 +487,25 @@ CatShape catShape(const Frame& frame) {
   return shape;
 }
 
-// The ear's edge as traced from the concept drawing, from the side inward: along the body's width and down its height.
-constexpr std::array<D2D1_POINT_2F, 16> earProfile = {{
-  {0.000f, -0.012f}, {0.003f, -0.036f}, {0.007f, -0.061f}, {0.011f, -0.085f},
-  {0.028f, -0.127f}, {0.045f, -0.142f}, {0.062f, -0.145f}, {0.079f, -0.133f},
-  {0.096f, -0.118f}, {0.113f, -0.094f}, {0.130f, -0.076f}, {0.147f, -0.058f},
-  {0.164f, -0.039f}, {0.181f, -0.021f}, {0.198f, -0.009f}, {0.215f, 0.003f}}};
-
-std::vector<D2D1_POINT_2F> catEar(float top, float bottom, float side) {
-  const float width = 2.0f * catHalfWidth;
-  const float height = bottom - top;
-  std::vector<D2D1_POINT_2F> ear = {D2D1::Point2F(side * catHalfWidth, top + 12.0f)};
-  for (const D2D1_POINT_2F& point : earProfile) {
-    ear.push_back(D2D1::Point2F(side * (catHalfWidth - point.x * width), top + point.y * height));
+// A soft, broad ear: the side runs up into a round corner and a flat top, which eases back down into the top edge in an
+// S. side is -1 for the left ear and 1 for the right.
+std::vector<D2D1_POINT_2F> catEar(float top, float side) {
+  constexpr float height = 9.0f;
+  constexpr float corner = 5.0f;
+  constexpr float flatTo = 9.0f;
+  constexpr float baseTo = 21.0f;
+  constexpr int segments = 10;
+  const auto at = [side, top](float fromEdge, float y) { return D2D1::Point2F(side * (catHalfWidth - fromEdge), top + y); };
+  std::vector<D2D1_POINT_2F> ear = {at(0.0f, 12.0f)};
+  for (int index = 0; index <= segments; ++index) {
+    const float angle = pi * static_cast<float>(index) / (2.0f * segments);
+    ear.push_back(at(corner - corner * std::cos(angle), -height + corner - corner * std::sin(angle)));
   }
-  ear.push_back(D2D1::Point2F(side * (catHalfWidth - earProfile.back().x * width), top + 12.0f));
+  for (int index = 0; index <= segments; ++index) {
+    const float share = static_cast<float>(index) / segments;
+    ear.push_back(at(flatTo + (baseTo - flatTo) * share, -height * (1.0f + std::cos(pi * share)) / 2.0f));
+  }
+  ear.push_back(at(baseTo, 12.0f));
   return ear;
 }
 
@@ -583,8 +587,8 @@ void drawCodexPet(ID2D1RenderTarget* target, Painter& painter, const Lettering& 
       painter.line({D2D1::Point2F(-half - 8.0f, y), D2D1::Point2F(-half - 22.0f, y)}, outlineColor, 2.4f, 0.6f);
     }
   }
-  const std::vector<D2D1_POINT_2F> leftEar = catEar(top, shape.bottom, -1.0f);
-  const std::vector<D2D1_POINT_2F> rightEar = catEar(top, shape.bottom, 1.0f);
+  const std::vector<D2D1_POINT_2F> leftEar = catEar(top, -1.0f);
+  const std::vector<D2D1_POINT_2F> rightEar = catEar(top, 1.0f);
   // The outline goes down first and the fill over it, so that ears and body share one silhouette.
   painter.line(leftEar, outlineColor, 2.0f * catEdge, 1.0f, true);
   painter.line(rightEar, outlineColor, 2.0f * catEdge, 1.0f, true);
