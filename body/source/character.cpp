@@ -551,7 +551,7 @@ void drawCatMouth(Painter& painter, const CatShape& shape) {
 }
 
 void drawAntennaTip(Painter& painter, const CodexPet& cat, D2D1_POINT_2F tip) {
-  // A layered window lets the pointer through wherever it is fully transparent, so the tip's reach is painted all but invisibly.
+  // The window takes the pointer only where something is drawn, so the tip's reach is painted all but invisibly.
   painter.ellipse(tip, 11.0f, 11.0f, shadowColor, 2.0f / 255.0f);
   if (!cat.week) {
     painter.ellipse(tip, 5.2f, 5.2f, outlineColor);
@@ -822,7 +822,7 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   }
 
   target->SetTransform(head * world);
-  // A layered window lets clicks through wherever it is fully transparent, so the knob's reach is painted all but invisibly.
+  // The window takes the pointer only where something is drawn, so the knob's reach is painted all but invisibly.
   painter.ellipse(D2D1::Point2F(knobX, knobY), knobReach, knobReach, shadowColor, 2.0f / 255.0f);
   painter.box(78.0f, 244.0f, 322.0f, 276.0f, 13.0f, shellColor, 8.0f);
   painter.box(292.0f, 80.0f, 356.0f, 240.0f, 24.0f, shadeColor, 8.0f);

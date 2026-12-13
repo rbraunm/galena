@@ -116,7 +116,7 @@ Settings readSettings(const std::filesystem::path& path) {
       if (framesSeen) {
         throw std::runtime_error("the settings name framesPerSecond twice");
       }
-      settings.framesPerSecond = boundedNumber("the setting framesPerSecond", value, 1, 60);
+      settings.framesPerSecond = boundedNumber("the setting framesPerSecond", value, 1, 1000);
       framesSeen = true;
       continue;
     }

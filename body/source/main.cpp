@@ -21,6 +21,7 @@
 #include "journal.h"
 #include "place.h"
 #include "pose.h"
+#include "screen.h"
 #include "session.h"
 #include "settings.h"
 #include "speech.h"
@@ -29,7 +30,6 @@
 
 namespace {
 
-constexpr UINT_PTR frameTimer = 1;
 constexpr UINT quitMenuItem = 1;
 constexpr UINT loginMenuItem = 2;
 constexpr int volumePerWheelNotch = 5;
@@ -234,7 +234,7 @@ class Body {
  public:
   Body(const Options& chosen, HINSTANCE instance)
     : options(chosen), pixelScale(chosen.scale * static_cast<float>(GetDpiForSystem()) / 96.0f),
-      width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)), surface(width, height),
+      width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)),
       restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood),
       player(chosen.silent, recordedVolume) {
     if (options.placePath.empty()) {
@@ -260,11 +260,17 @@ class Body {
     if (readPlace(options.placePath, kept) && onAScreen(kept)) {
       position = kept;
     }
-    window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClassName, L"Galena",
-      WS_POPUP, position.x, position.y, width, height, nullptr, nullptr, instance, this);
+    // The window lets the pointer through (layered and transparent to it) except over what is drawn; see catchPointer.
+    window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+      | WS_EX_NOREDIRECTIONBITMAP, windowClassName, L"Galena", WS_POPUP, position.x, position.y, width, height, nullptr, nullptr,
+      instance, this);
     if (window == nullptr) {
       throw windowsFailure("create the window");
     }
+    if (!SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA)) {
+      throw windowsFailure("make the window layered");
+    }
+    placed = position;
   }
 
   int run() {
@@ -274,28 +280,110 @@ class Body {
     }
     const HANDLE pipe = createCommandPipe(options.pipeName);
     std::thread(serveCommands, pipe, window).detach();
+    if (!options.hidden) {
+      screen.emplace(window, width, height);
+    }
     lastTick = std::chrono::steady_clock::now();
     tick();
     if (!options.hidden) {
       ShowWindow(window, SW_SHOWNOACTIVATE);
-    }
-    if (SetTimer(window, frameTimer, static_cast<UINT>(1000 / settings.framesPerSecond), nullptr) == 0) {
-      throw windowsFailure("start the frame timer");
     }
     if (session) {
       journal.emplace(session->state / L"logs");
       journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(session->home.wstring()));
       keeper = std::make_unique<SessionKeeper>(*session, options.diagnostic, window, *journal);
     }
-    MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-      TranslateMessage(&message);
-      DispatchMessageW(&message);
-    }
-    return exitCode;
+    return pace();
   }
 
  private:
+  // Frames are drawn when the swap chain will take one, which is on the monitor's refresh, and no sooner than
+  // framesPerSecond allows; a hidden body has no swap chain and keeps time by the timer alone. Messages are handled as
+  // they come.
+  int pace() {
+    const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (timer == nullptr) {
+      throw windowsFailure("create the frame timer");
+    }
+    const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(1.0 / settings.framesPerSecond));
+    auto due = std::chrono::steady_clock::now() + interval;
+    for (;;) {
+      const auto now = std::chrono::steady_clock::now();
+      HANDLE awaited = nullptr;
+      if (now < due) {
+        LARGE_INTEGER relative{};
+        relative.QuadPart = -std::max<long long>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(due - now).count() / 100);
+        if (!SetWaitableTimer(timer, &relative, 0, nullptr, nullptr, FALSE)) {
+          throw windowsFailure("set the frame timer");
+        }
+        awaited = timer;
+      } else if (screen) {
+        awaited = screen->frameReady();
+      }
+      const DWORD count = awaited == nullptr ? 0 : 1;
+      const DWORD woke = MsgWaitForMultipleObjectsEx(count, &awaited, count == 0 ? 0 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      if (woke == WAIT_FAILED) {
+        throw windowsFailure("wait for the next frame");
+      }
+      const bool frameDue = count == 0 ? woke == WAIT_TIMEOUT : woke == WAIT_OBJECT_0 && awaited != timer;
+      if (frameDue) {
+        tick();
+        due += interval;
+        if (due < lastTick) {
+          due = lastTick;
+        }
+      }
+      MSG message{};
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+          CloseHandle(timer);
+          return exitCode;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+      }
+    }
+  }
+
+  // The window takes the pointer only over drawn pixels (read back from the frame under it) or while a press holds it,
+  // so the desktop under the empty parts of the canvas stays reachable.
+  void catchPointer(bool catching) {
+    if (catching == catchingPointer) {
+      return;
+    }
+    catchingPointer = catching;
+    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
+    SetWindowLongPtrW(window, GWL_EXSTYLE, catching ? style & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT);
+    if (!catching) {
+      overKnob = false;
+      overUsage = false;
+      overCodexPet = false;
+      overVoicePet = false;
+    }
+  }
+
+  void show(const Frame& frame) {
+    if (position.x != placed.x || position.y != placed.y) {
+      if (!SetWindowPos(window, nullptr, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
+        throw windowsFailure("move the window");
+      }
+      placed = position;
+    }
+    POINT cursor{};
+    GetCursorPos(&cursor);
+    const POINT inside{cursor.x - position.x, cursor.y - position.y};
+    const bool within = inside.x >= 0 && inside.y >= 0 && inside.x < width && inside.y < height;
+    if (const std::optional<bool> opaque = screen->probedOpaque()) {
+      overDrawn = *opaque;
+    }
+    if (!within) {
+      overDrawn = false;
+    }
+    screen->present(frame, pixelScale, within ? std::optional<POINT>(inside) : std::nullopt);
+    catchPointer(overDrawn || dragging || turning || pressing);
+  }
+
   struct Utterance {
     Recording recording;
     const MoodPose* mood;
@@ -335,9 +423,6 @@ class Body {
         sayRecordedLine(*recording);
         return 0;
       }
-      case WM_TIMER:
-        tick();
-        return 0;
       case WM_LBUTTONDOWN: {
         POINT cursor{};
         GetCursorPos(&cursor);
@@ -388,8 +473,8 @@ class Body {
         overVoicePet = false;
         return 0;
       case WM_MOUSEWHEEL: {
-        const POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
-        if (!onKnob(MAKELPARAM(screen.x - position.x, screen.y - position.y))) {
+        const POINT onDesktop{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        if (!onKnob(MAKELPARAM(onDesktop.x - position.x, onDesktop.y - position.y))) {
           return DefWindowProcW(target, message, wParam, lParam);
         }
         wheelTurn += GET_WHEEL_DELTA_WPARAM(wParam);
@@ -439,7 +524,6 @@ class Body {
         }
         return 0;
       case WM_DESTROY:
-        KillTimer(target, frameTimer);
         player.stop();
         keeper.reset();
         PostQuitMessage(0);
@@ -826,9 +910,8 @@ class Body {
       buttonPoint = powerButtonPoint(frame, pixelScale);
       knobAt = knobPoint(frame, pixelScale);
       shownFrame = frame;
-      surface.draw(frame, pixelScale);
-      if (!options.hidden) {
-        surface.present(window, position);
+      if (screen) {
+        show(frame);
       }
     } catch (const std::exception& error) {
       failBody(error.what());
@@ -839,7 +922,10 @@ class Body {
   float pixelScale;
   int width;
   int height;
-  Surface surface;
+  std::optional<Screen> screen;
+  bool catchingPointer = false;
+  bool overDrawn = false;
+  POINT placed{};
   const MoodPose* restingMood;
   const Link* link;
   Animator animator;

@@ -16,6 +16,7 @@ add_executable(galena WIN32
   source/pose.cpp
   source/process.cpp
   source/session.cpp
+  source/screen.cpp
   source/settings.cpp
   source/speech.cpp
   source/surface.cpp
@@ -23,4 +24,4 @@ add_executable(galena WIN32
   source/usage.cpp)
 target_compile_definitions(galena PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(galena PRIVATE /W4 /WX /permissive- /utf-8)
-target_link_libraries(galena PRIVATE d2d1 dwrite userenv windowscodecs winmm)
+target_link_libraries(galena PRIVATE d2d1 d3d11 dcomp dwrite dxgi userenv windowscodecs winmm)

@@ -43,7 +43,7 @@ installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes t
 | Key | Is |
 |---|---|
 | `volume` | the loudness of Galena's voice, a whole number from 0 to 200; 100, the voice as recorded, when left out. The knob writes it |
-| `framesPerSecond` | how often the body redraws, 1 to 60; 60 when left out. Windows rounds the timer to its own tick, about 15.6 ms unless something on the machine has made it finer |
+| `framesPerSecond` | the most frames the body draws in a second, 1 to 1000; 60 when left out. Frames are presented on the monitor's refresh, so the refresh rate is the most it reaches |
 | `usageAmberAt`, `usageRedAt` | where a usage light turns amber and red, for both lights: whole numbers, amber from 1 to 99 and red above it, at most 100; 75 and 90 when left out |
 | `usageEbb` | `on` or `off`: whether an amber or red light breathes; `on` when left out |
 | `usageReducedMotion` | `system`, `on` or `off`: `on` holds the lights still; `system`, the default, follows Windows' **Show animations in Windows** |
@@ -127,6 +127,11 @@ $cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 `galena.exe` starts Galena at the bottom right of the desktop, or where it was last left. Drag it to move it;
 right-click it for its menu. Clicks pass through the empty space around it, and it never takes the foreground. One body
 answers on a pipe; a second one started on the same pipe says so and exits.
+
+It draws each frame on the GPU (Direct2D into a swap chain that DirectComposition shows with its transparency) and
+presents it on the monitor's refresh, at most `framesPerSecond` times a second. The window takes the pointer only over
+what is drawn: the pixel under the pointer is read back from each frame. A hidden body draws nothing; `--render` draws
+in software.
 
 ### Volume knob
 
