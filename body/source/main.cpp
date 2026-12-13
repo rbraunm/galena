@@ -260,17 +260,11 @@ class Body {
     if (readPlace(options.placePath, kept) && onAScreen(kept)) {
       position = kept;
     }
-    // The window lets the pointer through (layered and transparent to it) except over what is drawn; see catchPointer.
-    window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
-      | WS_EX_NOREDIRECTIONBITMAP, windowClassName, L"Galena", WS_POPUP, position.x, position.y, width, height, nullptr, nullptr,
-      instance, this);
+    window = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, windowClassName, L"Galena",
+      WS_POPUP, position.x, position.y, width, height, nullptr, nullptr, instance, this);
     if (window == nullptr) {
       throw windowsFailure("create the window");
     }
-    if (!SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA)) {
-      throw windowsFailure("make the window layered");
-    }
-    placed = position;
   }
 
   int run() {
@@ -344,44 +338,6 @@ class Body {
         DispatchMessageW(&message);
       }
     }
-  }
-
-  // The window takes the pointer only over drawn pixels (read back from the frame under it) or while a press holds it,
-  // so the desktop under the empty parts of the canvas stays reachable.
-  void catchPointer(bool catching) {
-    if (catching == catchingPointer) {
-      return;
-    }
-    catchingPointer = catching;
-    const LONG_PTR style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-    SetWindowLongPtrW(window, GWL_EXSTYLE, catching ? style & ~static_cast<LONG_PTR>(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT);
-    if (!catching) {
-      overKnob = false;
-      overUsage = false;
-      overCodexPet = false;
-      overVoicePet = false;
-    }
-  }
-
-  void show(const Frame& frame) {
-    if (position.x != placed.x || position.y != placed.y) {
-      if (!SetWindowPos(window, nullptr, position.x, position.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)) {
-        throw windowsFailure("move the window");
-      }
-      placed = position;
-    }
-    POINT cursor{};
-    GetCursorPos(&cursor);
-    const POINT inside{cursor.x - position.x, cursor.y - position.y};
-    const bool within = inside.x >= 0 && inside.y >= 0 && inside.x < width && inside.y < height;
-    if (const std::optional<bool> opaque = screen->probedOpaque()) {
-      overDrawn = *opaque;
-    }
-    if (!within) {
-      overDrawn = false;
-    }
-    screen->present(frame, pixelScale, within ? std::optional<POINT>(inside) : std::nullopt);
-    catchPointer(overDrawn || dragging || turning || pressing);
   }
 
   struct Utterance {
@@ -911,7 +867,7 @@ class Body {
       knobAt = knobPoint(frame, pixelScale);
       shownFrame = frame;
       if (screen) {
-        show(frame);
+        screen->present(frame, pixelScale, position);
       }
     } catch (const std::exception& error) {
       failBody(error.what());
@@ -923,9 +879,6 @@ class Body {
   int width;
   int height;
   std::optional<Screen> screen;
-  bool catchingPointer = false;
-  bool overDrawn = false;
-  POINT placed{};
   const MoodPose* restingMood;
   const Link* link;
   Animator animator;

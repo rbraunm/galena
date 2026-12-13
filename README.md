@@ -129,9 +129,10 @@ right-click it for its menu. Clicks pass through the empty space around it, and 
 answers on a pipe; a second one started on the same pipe says so and exits.
 
 It draws each frame on the GPU (Direct2D into a swap chain that DirectComposition shows with its transparency) and
-presents it on the monitor's refresh, at most `framesPerSecond` times a second. The window takes the pointer only over
-what is drawn: the pixel under the pointer is read back from each frame. A hidden body draws nothing; `--render` draws
-in software.
+presents it on the monitor's refresh, at most `framesPerSecond` times a second. Under the picture the window is
+layered with an all but invisible mask of what the last frame drew, read back from it, so Windows hit-tests it pixel
+by pixel: the pointer is caught where Galena is drawn and passes through everywhere else. A hidden body draws nothing;
+`--render` draws in software.
 
 ### Volume knob
 

@@ -6,11 +6,34 @@
 using Microsoft::WRL::ComPtr;
 
 Screen::Screen(HWND shownWindow, int pixelWidth, int pixelHeight) : window(shownWindow), width(pixelWidth), height(pixelHeight) {
+  BITMAPINFO info{};
+  info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  info.bmiHeader.biWidth = width;
+  info.bmiHeader.biHeight = -height;
+  info.bmiHeader.biPlanes = 1;
+  info.bmiHeader.biBitCount = 32;
+  info.bmiHeader.biCompression = BI_RGB;
+  maskDC = CreateCompatibleDC(nullptr);
+  if (maskDC == nullptr) {
+    throw windowsFailure("create the mask's drawing context");
+  }
+  void* pixels = nullptr;
+  mask = CreateDIBSection(maskDC, &info, DIB_RGB_COLORS, &pixels, nullptr, 0);
+  if (mask == nullptr) {
+    throw windowsFailure("create the mask");
+  }
+  maskPixels = static_cast<BYTE*>(pixels);
+  replaced = SelectObject(maskDC, mask);
   create();
 }
 
 Screen::~Screen() {
   release();
+  if (replaced != nullptr) {
+    SelectObject(maskDC, replaced);
+  }
+  DeleteObject(mask);
+  DeleteDC(maskDC);
 }
 
 void Screen::create() {
@@ -55,17 +78,17 @@ void Screen::create() {
   check(compositionTarget->SetRoot(visual.Get()), "place the visual");
   check(composition->Commit(), "commit the composition");
 
-  D3D11_TEXTURE2D_DESC probe{};
-  probe.Width = 1;
-  probe.Height = 1;
-  probe.MipLevels = 1;
-  probe.ArraySize = 1;
-  probe.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-  probe.SampleDesc.Count = 1;
-  probe.Usage = D3D11_USAGE_STAGING;
-  probe.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-  check(device->CreateTexture2D(&probe, nullptr, &probeTexture), "create the probe");
-  probePending = false;
+  D3D11_TEXTURE2D_DESC copy{};
+  copy.Width = static_cast<UINT>(width);
+  copy.Height = static_cast<UINT>(height);
+  copy.MipLevels = 1;
+  copy.ArraySize = 1;
+  copy.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+  copy.SampleDesc.Count = 1;
+  copy.Usage = D3D11_USAGE_STAGING;
+  copy.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  check(device->CreateTexture2D(&copy, nullptr, &readback), "create the readback");
+  readbackPending = false;
 }
 
 void Screen::release() {
@@ -73,7 +96,7 @@ void Screen::release() {
     CloseHandle(waitable);
     waitable = nullptr;
   }
-  probeTexture.Reset();
+  readback.Reset();
   visual.Reset();
   compositionTarget.Reset();
   composition.Reset();
@@ -90,7 +113,31 @@ HANDLE Screen::frameReady() const {
   return waitable;
 }
 
-void Screen::present(const Frame& frame, float scale, std::optional<POINT> probe) {
+// Each drawn pixel of the last frame becomes black at 1/255 in the layered window under the picture.
+void Screen::layMask(POINT position) {
+  if (readbackPending) {
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    check(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &mapped), "read the frame back");
+    for (int row = 0; row < height; ++row) {
+      const BYTE* source = static_cast<const BYTE*>(mapped.pData) + static_cast<size_t>(row) * mapped.RowPitch;
+      BYTE* maskRow = maskPixels + static_cast<size_t>(row) * static_cast<size_t>(width) * 4;
+      for (int column = 0; column < width; ++column) {
+        maskRow[column * 4 + 3] = source[column * 4 + 3] != 0 ? 1 : 0;
+      }
+    }
+    context->Unmap(readback.Get(), 0);
+    readbackPending = false;
+  }
+  SIZE size{width, height};
+  POINT origin{0, 0};
+  BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+  if (!UpdateLayeredWindow(window, nullptr, &position, &size, maskDC, &origin, 0, &blend, ULW_ALPHA)) {
+    throw windowsFailure("lay the window's mask");
+  }
+}
+
+void Screen::present(const Frame& frame, float scale, POINT position) {
+  layMask(position);
   target->BeginDraw();
   target->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
   drawCharacter(factory.Get(), target.Get(), formats.lettering(), frame, scale);
@@ -102,14 +149,10 @@ void Screen::present(const Frame& frame, float scale, std::optional<POINT> probe
     return;
   }
   check(drawn, "draw the frame");
-  if (probe && probe->x >= 0 && probe->y >= 0 && probe->x < width && probe->y < height) {
-    ComPtr<ID3D11Resource> buffer;
-    check(swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer)), "reach the back buffer");
-    const D3D11_BOX pixel{static_cast<UINT>(probe->x), static_cast<UINT>(probe->y), 0, static_cast<UINT>(probe->x) + 1,
-      static_cast<UINT>(probe->y) + 1, 1};
-    context->CopySubresourceRegion(probeTexture.Get(), 0, 0, 0, 0, buffer.Get(), 0, &pixel);
-    probePending = true;
-  }
+  ComPtr<ID3D11Resource> buffer;
+  check(swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer)), "reach the back buffer");
+  context->CopyResource(readback.Get(), buffer.Get());
+  readbackPending = true;
   const HRESULT shown = swapChain->Present(1, 0);
   if (shown == DXGI_ERROR_DEVICE_REMOVED || shown == DXGI_ERROR_DEVICE_RESET) {
     release();
@@ -117,20 +160,4 @@ void Screen::present(const Frame& frame, float scale, std::optional<POINT> probe
     return;
   }
   check(shown, "show the frame");
-}
-
-std::optional<bool> Screen::probedOpaque() {
-  if (!probePending) {
-    return std::nullopt;
-  }
-  D3D11_MAPPED_SUBRESOURCE mapped{};
-  const HRESULT result = context->Map(probeTexture.Get(), 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
-  if (result == DXGI_ERROR_WAS_STILL_DRAWING) {
-    return std::nullopt;
-  }
-  check(result, "read the probe");
-  const bool opaque = static_cast<const BYTE*>(mapped.pData)[3] != 0;
-  context->Unmap(probeTexture.Get(), 0);
-  probePending = false;
-  return opaque;
 }

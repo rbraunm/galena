@@ -267,6 +267,20 @@ class Painter {
     target->DrawGeometry(path.Get(), brush.Get(), width, roundStroke.Get());
   }
 
+ // Until unclip, everything drawn stays inside the rounded box.
+  void clipTo(float left, float top, float right, float bottom, float radius) {
+    ComPtr<ID2D1RoundedRectangleGeometry> shape;
+    check(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), radius, radius), &shape),
+      "create the clip");
+    check(target->CreateLayer(&layer), "create the clip layer");
+    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), shape.Get()), layer.Get());
+  }
+
+  void unclip() {
+    target->PopLayer();
+    layer.Reset();
+  }
+
  private:
   ComPtr<ID2D1PathGeometry> pathThrough(const std::vector<D2D1_POINT_2F>& points, bool closed) {
     ComPtr<ID2D1PathGeometry> path;
@@ -298,6 +312,7 @@ class Painter {
   ID2D1Factory* factory;
   ID2D1RenderTarget* target;
   ComPtr<ID2D1SolidColorBrush> brush;
+  ComPtr<ID2D1Layer> layer;
   ComPtr<ID2D1StrokeStyle> roundStroke;
 };
 
@@ -830,7 +845,10 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
     drawUsageLight(painter, frame.usage[index], D2D1::Point2F(ledX, ledYs[index]));
   }
   painter.box(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, shellColor, 10.0f);
+  // The mouth's glow is wider than the face's edge; it stays inside the face.
+  painter.clipTo(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f);
   drawMouth(painter, frame);
+  painter.unclip();
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
   drawEye(painter, frame);
   drawKnob(painter, frame);

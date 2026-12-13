@@ -1,7 +1,5 @@
 #pragma once
 
-#include <optional>
-
 #include <windows.h>
 #include <d2d1_1.h>
 #include <d3d11.h>
@@ -13,7 +11,9 @@
 #include "surface.h"
 
 // Galena on the desktop: each frame drawn on the GPU into a swap chain that DirectComposition shows with its
-// transparency, presented on the monitor's refresh.
+// transparency, presented on the monitor's refresh. The window is layered under the picture with an all but invisible
+// mask of what was drawn, read back from the frame, so that Windows hit-tests it pixel by pixel: the pointer is caught
+// where Galena is drawn and passes through everywhere else.
 class Screen {
  public:
   Screen(HWND shownWindow, int pixelWidth, int pixelHeight);
@@ -23,14 +23,13 @@ class Screen {
 
   // Signalled when the swap chain will take the next frame.
   HANDLE frameReady() const;
-  // Draws and presents the frame; a probe, a pixel of the window, is read back for probedOpaque.
-  void present(const Frame& frame, float scale, std::optional<POINT> probe);
-  // Whether the last probed pixel is drawn on, once its reading has come back.
-  std::optional<bool> probedOpaque();
+  // Draws and presents the frame, with the window at position; the mask follows a frame behind.
+  void present(const Frame& frame, float scale, POINT position);
 
  private:
   void create();
   void release();
+  void layMask(POINT position);
 
   HWND window;
   int width;
@@ -47,6 +46,10 @@ class Screen {
   Microsoft::WRL::ComPtr<IDCompositionDevice> composition;
   Microsoft::WRL::ComPtr<IDCompositionTarget> compositionTarget;
   Microsoft::WRL::ComPtr<IDCompositionVisual> visual;
-  Microsoft::WRL::ComPtr<ID3D11Texture2D> probeTexture;
-  bool probePending = false;
+  Microsoft::WRL::ComPtr<ID3D11Texture2D> readback;
+  bool readbackPending = false;
+  HDC maskDC = nullptr;
+  HBITMAP mask = nullptr;
+  HGDIOBJ replaced = nullptr;
+  BYTE* maskPixels = nullptr;
 };
