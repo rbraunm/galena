@@ -16,6 +16,9 @@ recordedLines = {
   "claudeBack.wav": ("pleased", "Claude's week just reset. Plenty of room again."),
   "fableLow.wav": ("worried", "Fable's weekly usage is running low."),
   "fableBack.wav": ("pleased", "Fable just reset for the week."),
+  "codexLow.wav": ("worried", "Codex is running low on usage."),
+  "codexOut.wav": ("worried", "Codex is out of usage until its window resets."),
+  "codexBack.wav": ("pleased", "Codex's usage just reset."),
 }
 
 

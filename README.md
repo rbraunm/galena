@@ -94,7 +94,7 @@ long as it is speaking.
   next body picks the running server up. A server that had not yet registered, left waiting on its first start, is
   stopped instead and started afresh. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
 - **The lines Galena says by itself** (signed out, given up; it wakes to say them), and its lines about usage (voice
-  credits low, out or back; Claude's week and Fable's week low, out or reset), are recordings in `lines` under `state`,
+  credits low, out or back; Claude's week, Fable's week and Codex low, out or reset), are recordings in `lines` under `state`,
   made once ahead of need with `python -m galenaClient recordLines`, so speaking them needs neither Python nor
   ElevenLabs credits.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
@@ -179,8 +179,16 @@ answer in time, `rate_limits_available` false, a missing week or a missing Fable
 never a guess; the reason goes to `logs\usage.log` under `%LOCALAPPDATA%\galena` (kept 90 days), and failed asks back
 off, doubling up to 30 minutes. `python -m galenaClient readUsage` asks once and prints what the lights would show.
 
-**Resets.** The tools also notice a window starting over: Claude's week, Fable's week, and ElevenLabs' monthly credits,
-read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
+**Codex.** The tools also read the Codex plan's usage every 5 minutes, give or take 30 seconds: they start `codex.exe
+app-server` hidden in `%LOCALAPPDATA%\galena\usage\codex` with the environment of a fresh sign-in and send it
+`initialize`, `initialized` and `account/rateLimits/read` over its JSON-RPC. Codex answers with its own sign-in; no
+model is asked anything. The session is the window 300 minutes long and the week the one 10080 minutes long, whichever
+slot each is in; a window with no reset time has not begun. The request is marked experimental, so an answer of any
+other shape is an error, logged to `logs\usage.log`, and failed reads back off as above. Nothing on the body shows it
+yet. `python -m galenaClient readCodexUsage` reads it once and prints it.
+
+**Resets.** The tools also notice a window starting over: Claude's week, Fable's week, Codex's session and week, and
+ElevenLabs' monthly credits, read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
 an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
 when it was noticed if it ended early, logged to `logs\usage.log`, and kept with each window's next reset time in
 `%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read.
