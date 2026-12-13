@@ -93,8 +93,10 @@ long as it is speaking.
 - **Closing the body leaves the session running.** `restartBody` and the `quit` command close only the body, and the
   next body picks the running server up. A server that had not yet registered, left waiting on its first start, is
   stopped instead and started afresh. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
-- **The lines Galena says by itself** (signed out, given up; it wakes to say them) are recordings in `lines` under `state`, made once with
-  `python -m galenaClient recordLines`, so the body needs neither Python nor ElevenLabs when it speaks them.
+- **The lines Galena says by itself** (signed out, given up; it wakes to say them), and its lines about usage (voice
+  credits low, out or back; Claude's week and Fable's week low, out or reset), are recordings in `lines` under `state`,
+  made once ahead of need with `python -m galenaClient recordLines`, so speaking them needs neither Python nor
+  ElevenLabs credits.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
   hidden server wrote to its error output.
 
@@ -176,6 +178,13 @@ as unknown once its `resets_at` has passed. The values are sent to the body at o
 answer in time, `rate_limits_available` false, a missing week or a missing Fable entry each make the values unknown,
 never a guess; the reason goes to `logs\usage.log` under `%LOCALAPPDATA%\galena` (kept 90 days), and failed asks back
 off, doubling up to 30 minutes. `python -m galenaClient readUsage` asks once and prints what the lights would show.
+
+**Resets.** The tools also notice a window starting over: Claude's week, Fable's week, and ElevenLabs' monthly credits,
+read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
+an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
+when it was noticed if it ended early, logged to `logs\usage.log`, and kept with each window's next reset time in
+`%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read.
+Nothing on the body shows a reset yet.
 
 ### Options
 
