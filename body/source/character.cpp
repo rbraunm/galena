@@ -508,7 +508,7 @@ void drawCatEye(Painter& painter, const Frame& frame, const CatShape& shape) {
 // shaped like a small w.
 void drawCatMouth(Painter& painter, const CatShape& shape) {
   constexpr int segments = 24;
-  const float start = -catHalfWidth + 2.6f;
+  const float start = -catHalfWidth;
   const float end = -4.0f;
   const float level = shape.top + (shape.bottom - shape.top) * 0.6f;
   std::vector<D2D1_POINT_2F> lip;
@@ -525,6 +525,9 @@ void drawCatMouth(Painter& painter, const CatShape& shape) {
   painter.line(light, catMouthColor, 5.0f, 0.22f * opacity);
   painter.line(light, catMouthColor, 2.8f, opacity);
   painter.line(lip, outlineColor, 2.4f);
+  // The mouth's ends tuck under the face's left edge, painted again over them.
+  painter.line({D2D1::Point2F(-catHalfWidth - catEdge / 2.0f, shape.top + 12.0f),
+    D2D1::Point2F(-catHalfWidth - catEdge / 2.0f, shape.bottom - 12.0f)}, outlineColor, catEdge);
 }
 
 void drawAntennaTip(Painter& painter, const CodexPet& cat, D2D1_POINT_2F tip) {
