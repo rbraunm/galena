@@ -487,25 +487,23 @@ CatShape catShape(const Frame& frame) {
   return shape;
 }
 
-// A soft, broad ear: the side runs up into a round corner and a flat top, which eases back down into the top edge in an
-// S. side is -1 for the left ear and 1 for the right.
+// The ear's edge as traced from the concept drawing, from the side inward, in widths of the concept's body on both axes
+// so that it keeps the concept's proportions.
+constexpr std::array<D2D1_POINT_2F, 16> earProfile = {{
+  {0.000f, -0.0056f}, {0.003f, -0.0168f}, {0.007f, -0.0285f}, {0.011f, -0.0397f},
+  {0.028f, -0.0594f}, {0.045f, -0.0664f}, {0.062f, -0.0678f}, {0.079f, -0.0622f},
+  {0.096f, -0.0552f}, {0.113f, -0.0439f}, {0.130f, -0.0355f}, {0.147f, -0.0271f},
+  {0.164f, -0.0182f}, {0.181f, -0.0098f}, {0.198f, -0.0042f}, {0.215f, 0.0014f}}};
+// The cat is narrower for its height than the concept, so the traced ear is drawn larger than its share of the width.
+constexpr float earSpan = 2.0f * catHalfWidth * 1.4f;
+
 std::vector<D2D1_POINT_2F> catEar(float top, float side) {
-  constexpr float height = 9.0f;
-  constexpr float corner = 5.0f;
-  constexpr float flatTo = 9.0f;
-  constexpr float baseTo = 21.0f;
-  constexpr int segments = 10;
   const auto at = [side, top](float fromEdge, float y) { return D2D1::Point2F(side * (catHalfWidth - fromEdge), top + y); };
   std::vector<D2D1_POINT_2F> ear = {at(0.0f, 12.0f)};
-  for (int index = 0; index <= segments; ++index) {
-    const float angle = pi * static_cast<float>(index) / (2.0f * segments);
-    ear.push_back(at(corner - corner * std::cos(angle), -height + corner - corner * std::sin(angle)));
+  for (const D2D1_POINT_2F& point : earProfile) {
+    ear.push_back(at(point.x * earSpan, point.y * earSpan));
   }
-  for (int index = 0; index <= segments; ++index) {
-    const float share = static_cast<float>(index) / segments;
-    ear.push_back(at(flatTo + (baseTo - flatTo) * share, -height * (1.0f + std::cos(pi * share)) / 2.0f));
-  }
-  ear.push_back(at(baseTo, 12.0f));
+  ear.push_back(at(earProfile.back().x * earSpan, 12.0f));
   return ear;
 }
 
