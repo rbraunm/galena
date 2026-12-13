@@ -124,7 +124,7 @@ class WatchedUsage(unittest.TestCase):
         stop.set()
       return reading
 
-    usage.watchVoiceCredits(self.watch, read=read, stop=stop, poll=0.05, jitter=0)
+    usage.watchVoiceCredits(self.watch, read=read, pipe="galenaTestNoBody", stop=stop, poll=0.05, jitter=0, refresh=0.02)
     self.assertEqual(self.watch.lastReset("voice"), earlier)
 
 

@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), and the plan usage the usage lights show (`usage.py`, asked of `claude.exe`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -184,15 +184,38 @@ app-server` hidden in `%LOCALAPPDATA%\galena\usage\codex` with the environment o
 `initialize`, `initialized` and `account/rateLimits/read` over its JSON-RPC. Codex answers with its own sign-in; no
 model is asked anything. The session is the window 300 minutes long and the week the one 10080 minutes long, whichever
 slot each is in; a window with no reset time has not begun. The request is marked experimental, so an answer of any
-other shape is an error, logged to `logs\usage.log`, and failed reads back off as above. Nothing on the body shows it
-yet. `python -m galenaClient readCodexUsage` reads it once and prints it.
+other shape is an error, logged to `logs\usage.log`, and failed reads back off as above. The values go to the body's
+cat (see **Pets**) at once and again every minute. `python -m galenaClient readCodexUsage` reads it once and prints it.
 
 **Resets.** The tools also notice a window starting over: Claude's week, Fable's week, Codex's session and week, and
 ElevenLabs' monthly credits, read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
 an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
 when it was noticed if it ended early, logged to `logs\usage.log`, and kept with each window's next reset time in
-`%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read.
-Nothing on the body shows a reset yet.
+`%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read. A new
+Codex session and a new month of credits are told to the pets with `pet reset`; the other resets show nothing yet.
+
+### Pets
+
+Two pets show the other plans Galena runs on. Each shows only while a client has sent it a value, and like the usage
+lights takes its values with a command (`pet`), holds each for `usageHoldSeconds`, and keeps none in the settings. Their
+amber and red start at `usageAmberAt` and `usageRedAt`.
+
+**The cat** sits by Galena's front right foot and shows Codex. Its antenna droops with the session used: straight up
+when the session is fresh, bent over at half, hanging to the floor when it is spent, and then the cat is asleep. The
+antenna's tip is a light for the week, blue, amber or red, breathing as the usage lights do; a hollow tip when the week
+is not known. Its mouth is a dark lip over a line of light, wrapped into the left edge as Galena's is. Pointing at the
+cat shows `Session n% · Week n%`. When a new session starts the cat gets the zoomies: it runs under Galena and back.
+
+**The bird** is a cassette with tape-loop wings and a pencil beak, perched on Galena's head; it shows ElevenLabs'
+credits. Its reels hold the month's credits as tape, unused on the left and used on the right. While Galena speaks it
+hovers and its reels turn; running low it wobbles; out of credits it has landed with its tape gone slack. A new month
+rewinds the tape. Pointing at it shows `Voice n%`.
+
+While Galena is dormant both are still: the cat sleeps and the bird stays perched.
+
+The tools send them their values: the cat's from the Codex read above, the bird's from `/v1/user/subscription`, as the
+whole percent of the month's credits used, 100 only once none are left. The canvas has room above the head so the bird
+can hover while Galena hops.
 
 ### Options
 
@@ -205,7 +228,7 @@ Nothing on the body shows a reset yet.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
@@ -234,6 +257,9 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `volume <0-200>` | `ok` | turns the knob to that volume and keeps it in the settings file |
 | `usage` | `ok week=<0-100 or unknown> fable=<0-100 or unknown>` | the plan's weekly usage, as the usage lights show it |
 | `usage <week or fable> <0-100 or unknown>` | `ok` | sets one usage light, for `usageHoldSeconds`; it is not kept |
+| `pet` | `ok codexSession=<0-100 or unknown> codexWeek=<...> voice=<...>` | the percents used the pets show |
+| `pet <codexSession, codexWeek or voice> <0-100 or unknown>` | `ok` | sets one pet value, for `usageHoldSeconds`; it is not kept |
+| `pet reset <codexSession or voice>` | `ok` | a window started over: the cat runs, or the bird rewinds from the value it showed (from full when it showed none); nothing while Galena is dormant |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

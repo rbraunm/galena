@@ -1,7 +1,7 @@
 """The Codex plan's usage: its session window (5 hours) and its week, asked of a codex app-server Galena starts for the
 purpose. Codex answers with its own sign-in; Galena never handles a token, and no model is asked anything. The
 request it answers (account/rateLimits/read, over the app server's JSON-RPC on standard input and output) is marked
-experimental, so an answer of any other shape is an error, never a guess. Nothing on the body shows it yet."""
+experimental, so an answer of any other shape is an error, never a guess. The body's Codex pet shows it."""
 import dataclasses
 import datetime
 import json
@@ -14,6 +14,7 @@ import subprocess
 import threading
 import time
 
+from galenaClient import body
 from galenaClient import resets as resetsModule
 from galenaClient import usage
 from galenaClient.usage import KillingJob, UsageError, field, percentOf, signInEnvironment, wholePercent
@@ -23,6 +24,7 @@ codexArguments = ["app-server"]
 sessionMinutes = 300
 weekMinutes = 10080
 windowNames = {sessionMinutes: "session", weekMinutes: "week"}
+petNames = {"session": "codexSession", "week": "codexWeek"}
 answerSeconds = 60.0
 exitSeconds = 10.0
 
@@ -177,32 +179,43 @@ def observeResets(resets, codex, now):
   return started
 
 
-def watchCodexUsage(resets=None, read=readCodexUsage, stop=None, poll=usage.pollSeconds, jitter=usage.pollJitterSeconds,
-    longestBackOff=usage.longestBackOffSeconds, latest=None):
-  """Reads the Codex plan's usage every poll seconds (give or take jitter) until stop is set, backing off up to
-  longestBackOff while reading fails. Each reading is kept in latest (a dict, under "codex") for what will show it,
-  logged when its shown values change, and given to resets to notice a window starting over."""
+def show(values, pipe=body.pipeName):
+  for name, value in values.items():
+    body.sendCommand(f"pet {petNames[name]} {'unknown' if value is None else value}", pipe)
+
+
+def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=None, poll=usage.pollSeconds,
+    jitter=usage.pollJitterSeconds, longestBackOff=usage.longestBackOffSeconds, refresh=usage.refreshSeconds):
+  """Keeps the body's Codex pet on the Codex plan's usage until stop is set: reads it every poll seconds (give or take
+  jitter), backing off up to longestBackOff while reading fails, and sends the values every refresh seconds so that a
+  restarted body has them and the body's hold does not lapse. Each reading is logged when its values change and given
+  to resets to notice a window starting over; a new session is shown on the pet."""
   stop = stop or threading.Event()
-  latest = latest if latest is not None else {}
+  codex = None
+  nextRead = time.monotonic()
   backOff = poll
   shown = None
   while not stop.is_set():
-    now = datetime.datetime.now(datetime.timezone.utc)
-    try:
-      codex = read()
-      latest["codex"] = codex
-      if resets is not None:
-        observeResets(resets, codex, now)
-      backOff = poll
-      wait = poll
-    except (UsageError, resetsModule.ResetError, OSError) as error:
-      latest["codex"] = None
-      backOff = min(backOff * 2, longestBackOff)
-      wait = backOff
-      log.warning(f"the Codex usage is unknown: {error}")
-    values = shownValues(latest["codex"], now)
+    if time.monotonic() >= nextRead:
+      try:
+        codex = read()
+        backOff = poll
+        if resets is not None and "codexSession" in observeResets(resets, codex, datetime.datetime.now(datetime.timezone.utc)):
+          usage.showPetReset("codexSession", pipe)
+      except (UsageError, resetsModule.ResetError, OSError) as error:
+        codex = None
+        backOff = min(backOff * 2, longestBackOff)
+        log.warning(f"the Codex usage is unknown: {error}")
+      nextRead = time.monotonic() + max(0.0, (poll if codex is not None else backOff) + random.uniform(-jitter, jitter))
+    values = shownValues(codex, datetime.datetime.now(datetime.timezone.utc))
     if values != shown:
       log.info("the Codex usage is " + ", ".join(f"{name} {value if value is not None else 'unknown'}"
         for name, value in values.items()))
       shown = values
-    stop.wait(max(0.05, wait + random.uniform(-jitter, jitter)))
+    try:
+      show(values, pipe)
+    except body.BodyNotRunning:
+      pass
+    except body.BodyError as error:
+      log.warning(f"the Codex usage was not shown: {error}")
+    stop.wait(min(refresh, max(0.05, nextRead - time.monotonic())))

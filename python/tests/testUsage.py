@@ -19,6 +19,7 @@ from runningBody import RunningBody, bodyProgram, testOptions
 
 outOfRange = ["101", "-1", "42.5", "high", "1000", " 42", "Unknown", "0x10"]
 scale = 2
+canvasTop = 56
 shadeColor = (216, 208, 189, 255)
 shellColor = (241, 236, 223, 255)
 outlineColor = (22, 19, 15, 255)
@@ -47,7 +48,7 @@ class Light:
 
   def __init__(self, name, y):
     self.name = name
-    x, y = 341 * scale, y * scale
+    x, y = 341 * scale, (y + canvasTop) * scale
     self.center = (x, y)
     self.core = (x + 2, y + 1)
     self.glow = (x + 6 * scale, y)
@@ -241,9 +242,9 @@ class RenderedUsage(Folder):
     picture = self.render("--usageWeek", "100", "--usageFable", "100", "--hover", "--turning")
     x = 385 * scale
     for y in (122, 133, 146, 158, 170, 194, 206):
-      self.assertNotEqual(picture.pixel(x, y * scale)[3], 0, y)
+      self.assertNotEqual(picture.pixel(x, (y + canvasTop) * scale)[3], 0, y)
     for y in (139, 182):
-      self.assertEqual(picture.pixel(x, y * scale), transparent, y)
+      self.assertEqual(picture.pixel(x, (y + canvasTop) * scale), transparent, y)
 
   def testTheBandsStartAtTheSettingsThresholds(self):
     settings = "usageReducedMotion=off\nusageAmberAt=40\nusageRedAt=60\n"

@@ -9,7 +9,8 @@ import time
 import unittest
 from unittest import mock
 
-from galenaClient import codexUsage, resets, usage
+from galenaClient import body, codexUsage, resets, usage
+from runningBody import RunningBody
 from testUsage import processAlive
 
 standIn = os.path.join(os.path.dirname(__file__), "standInCodex.py")
@@ -117,17 +118,25 @@ class AskedCodexUsage(unittest.TestCase):
 
 
 class WatchedCodexUsage(unittest.TestCase):
-  def testTheWatcherKeepsTheReadingAndNoticesTheSessionStartingOver(self):
+  def setUp(self):
     folder = tempfile.TemporaryDirectory()
     self.addCleanup(folder.cleanup)
-    watch = resets.ResetWatch(os.path.join(folder.name, "resets.json"))
+    self.folder = folder.name
+
+  def startBody(self):
+    running = RunningBody(os.path.join(self.folder, "place.txt"))
+    self.addCleanup(running.close)
+    return running
+
+  def testTheWatcherShowsTheReadingAndNoticesTheSessionStartingOver(self):
+    running = self.startBody()
+    watch = resets.ResetWatch(os.path.join(self.folder, "resets.json"))
     now = datetime.datetime.now(utc)
     first = codexUsage.CodexUsage(codexUsage.Window(90.0, now - datetime.timedelta(minutes=1)),
       codexUsage.Window(30.0, now + datetime.timedelta(days=3)))
     second = codexUsage.CodexUsage(codexUsage.Window(1.0, now + datetime.timedelta(hours=5)), first.week)
     readings = [first, second]
     stop = threading.Event()
-    latest = {}
 
     def read():
       reading = readings.pop(0)
@@ -136,23 +145,45 @@ class WatchedCodexUsage(unittest.TestCase):
       return reading
 
     with self.assertLogs("galena.usage", "INFO") as logged:
-      codexUsage.watchCodexUsage(watch, read=read, stop=stop, poll=0.05, jitter=0, latest=latest)
-    self.assertEqual(latest["codex"], second)
+      codexUsage.watchCodexUsage(watch, read=read, pipe=running.pipe, stop=stop, poll=0.05, jitter=0, refresh=0.02)
+    self.assertEqual(running.send("pet"), "codexSession=1 codexWeek=30 voice=unknown")
     self.assertEqual(watch.lastReset("codexSession"), first.session.resetsAt)
     self.assertIsNone(watch.lastReset("codexWeek"))
     self.assertIn("INFO:galena.usage.codex:the Codex usage is session 1, week 30", logged.output)
 
-  def testAFailedReadIsUnknownAndLogged(self):
+  def testANewSessionIsToldToThePetBeforeItsValues(self):
+    watch = resets.ResetWatch(os.path.join(self.folder, "resets.json"))
+    now = datetime.datetime.now(utc)
+    week = codexUsage.Window(30.0, now + datetime.timedelta(days=3))
+    readings = [codexUsage.CodexUsage(codexUsage.Window(90.0, now - datetime.timedelta(minutes=1)), week),
+      codexUsage.CodexUsage(codexUsage.Window(1.0, now + datetime.timedelta(hours=5)), week)]
     stop = threading.Event()
-    latest = {}
+    sent = []
+
+    def read():
+      reading = readings.pop(0)
+      if not readings:
+        stop.set()
+      return reading
+
+    with mock.patch.object(body, "sendCommand", lambda line, pipe: sent.append(line) or ""), self.assertLogs("galena.usage", "INFO"):
+      codexUsage.watchCodexUsage(watch, read=read, pipe="galenaTestCodex", stop=stop, poll=0.05, jitter=0, refresh=1)
+    self.assertEqual(sent, ["pet codexSession 0", "pet codexWeek 30", "pet reset codexSession", "pet codexSession 1",
+      "pet codexWeek 30"])
+
+  def testAFailedReadShowsUnknownAndIsLogged(self):
+    running = self.startBody()
+    running.send("pet codexSession 40")
+    running.send("pet codexWeek 12")
+    stop = threading.Event()
 
     def read():
       stop.set()
       raise usage.UsageError("codex.exe is not on the sign-in PATH")
 
     with self.assertLogs("galena.usage.codex", "INFO") as logged:
-      codexUsage.watchCodexUsage(None, read=read, stop=stop, poll=0.05, jitter=0, latest=latest)
-    self.assertIsNone(latest["codex"])
+      codexUsage.watchCodexUsage(None, read=read, pipe=running.pipe, stop=stop, poll=0.05, jitter=0, refresh=0.02)
+    self.assertEqual(running.send("pet"), "codexSession=unknown codexWeek=unknown voice=unknown")
     self.assertIn("WARNING:galena.usage.codex:the Codex usage is unknown: codex.exe is not on the sign-in PATH", logged.output)
 
 

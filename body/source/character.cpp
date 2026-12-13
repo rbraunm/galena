@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -48,6 +49,28 @@ const D2D1_COLOR_F redInk = D2D1::ColorF(0xb2261e);
 const D2D1_COLOR_F unknownInk = D2D1::ColorF(0xa59c8a);
 const D2D1_COLOR_F white = D2D1::ColorF(0xffffff);
 const D2D1_COLOR_F black = D2D1::ColorF(0x000000);
+const D2D1_COLOR_F catMouthColor = D2D1::ColorF(0x2fb344);
+const D2D1_COLOR_F tapeColor = D2D1::ColorF(0x6b3b1f);
+const D2D1_COLOR_F pencilColor = D2D1::ColorF(0xf5c518);
+const D2D1_COLOR_F woodColor = D2D1::ColorF(0xe9c896);
+constexpr float pillRight = 466.0f;
+constexpr float catHomeX = 414.0f;
+constexpr float catGroundY = 425.0f;
+constexpr float catHalfWidth = 35.0f;
+constexpr float catEdge = 4.5f;
+constexpr float catRun = 330.0f;
+constexpr float birdX = 130.0f;
+constexpr float perchY = 51.0f;
+constexpr float emptyReel = 5.2f;
+constexpr float fullReel = 10.0f;
+using Antenna = std::array<D2D1_POINT_2F, 4>;
+constexpr Antenna antennaUp = {{{0.0f, 0.0f}, {0.0f, -16.0f}, {0.0f, -32.0f}, {0.0f, -46.0f}}};
+constexpr Antenna antennaBent = {{{0.0f, 0.0f}, {0.0f, -30.0f}, {6.0f, -42.0f}, {26.0f, -42.0f}}};
+constexpr Antenna antennaDown = {{{0.0f, 0.0f}, {20.0f, -9.0f}, {46.0f, -8.0f}, {46.0f, 30.0f}}};
+
+D2D1::Matrix3x2F groundMatrix(float scale) {
+  return D2D1::Matrix3x2F::Translation(0.0f, canvasTop) * D2D1::Matrix3x2F::Scale(scale, scale);
+}
 
 D2D1::Matrix3x2F headTransform(const Frame& frame) {
   return D2D1::Matrix3x2F::Rotation(frame.tiltDegrees, D2D1::Point2F(200.0f, 262.0f))
@@ -55,7 +78,7 @@ D2D1::Matrix3x2F headTransform(const Frame& frame) {
 }
 
 D2D1::Matrix3x2F headPlacement(const Frame& frame, float scale) {
-  return headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * D2D1::Matrix3x2F::Scale(scale, scale);
+  return headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * groundMatrix(scale);
 }
 
 D2D1_POINT_2F onCanvas(const Frame& frame, float scale, D2D1_POINT_2F onHead) {
@@ -92,11 +115,11 @@ const D2D1_COLOR_F& lightOf(UsageBand band) {
   }
 }
 
-const D2D1_COLOR_F& inkOf(const UsageLight& usage) {
-  if (!usage.percent) {
+const D2D1_COLOR_F& inkOf(std::optional<int> percent, UsageBand band) {
+  if (!percent) {
     return unknownInk;
   }
-  switch (usage.band) {
+  switch (band) {
     case UsageBand::amber:
       return amberInk;
     case UsageBand::red:
@@ -105,6 +128,19 @@ const D2D1_COLOR_F& inkOf(const UsageLight& usage) {
       return outlineColor;
   }
 }
+
+struct Accent {
+  DWRITE_TEXT_RANGE range;
+  D2D1_COLOR_F color;
+};
+
+struct PillPart {
+  std::wstring label;
+  std::optional<int> percent;
+  D2D1_COLOR_F ink;
+};
+
+enum class PillSide { rightOf, leftOf };
 
 struct Leg {
   float hipX;
@@ -117,7 +153,6 @@ class Painter {
  public:
   Painter(ID2D1Factory* drawingFactory, ID2D1RenderTarget* renderTarget) : factory(drawingFactory), target(renderTarget) {
     check(target->CreateSolidColorBrush(outlineColor, &brush), "create the brush");
-    check(target->CreateSolidColorBrush(outlineColor, &accent), "create the accent brush");
     const auto rounded = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
       D2D1_LINE_JOIN_ROUND);
     check(factory->CreateStrokeStyle(rounded, nullptr, 0, &roundStroke), "create the stroke style");
@@ -139,9 +174,23 @@ class Painter {
   }
 
   void box(float left, float top, float right, float bottom, float radius, const D2D1_COLOR_F& fill, float outlineWidth) {
+    roundedFill(left, top, right, bottom, radius, fill);
+    outline(left, top, right, bottom, radius, outlineWidth);
+  }
+
+  void roundedFill(float left, float top, float right, float bottom, float radius, const D2D1_COLOR_F& fill) {
     useColor(fill, 1.0f);
     target->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), radius, radius), brush.Get());
-    outline(left, top, right, bottom, radius, outlineWidth);
+  }
+
+  void polygon(const std::vector<D2D1_POINT_2F>& points, const D2D1_COLOR_F& fill, float outlineWidth) {
+    const ComPtr<ID2D1PathGeometry> path = pathThrough(points, true);
+    useColor(fill, 1.0f);
+    target->FillGeometry(path.Get(), brush.Get());
+    if (outlineWidth > 0.0f) {
+      useColor(outlineColor, 1.0f);
+      target->DrawGeometry(path.Get(), brush.Get(), outlineWidth, roundStroke.Get());
+    }
   }
 
   void pill(const D2D1_RECT_F& area, const D2D1_COLOR_F& fill, const D2D1_COLOR_F& edge, float edgeWidth, float opacity) {
@@ -158,12 +207,17 @@ class Painter {
     target->DrawTextW(words.c_str(), static_cast<UINT32>(words.size()), format, area, brush.Get());
   }
 
-  void layout(IDWriteTextLayout* words, D2D1_POINT_2F origin, DWRITE_TEXT_RANGE accented, const D2D1_COLOR_F& color,
-      const D2D1_COLOR_F& accentColor, float opacity) {
+  void layout(IDWriteTextLayout* words, D2D1_POINT_2F origin, const std::vector<Accent>& accents, const D2D1_COLOR_F& color,
+      float opacity) {
     useColor(color, opacity);
-    accent->SetColor(accentColor);
-    accent->SetOpacity(opacity);
-    check(words->SetDrawingEffect(accent.Get(), accented), "colour the text");
+    std::vector<ComPtr<ID2D1SolidColorBrush>> inks;
+    for (const Accent& accent : accents) {
+      ComPtr<ID2D1SolidColorBrush> ink;
+      check(target->CreateSolidColorBrush(accent.color, &ink), "create an accent brush");
+      ink->SetOpacity(opacity);
+      check(words->SetDrawingEffect(ink.Get(), accent.range), "colour the text");
+      inks.push_back(ink);
+    }
     target->DrawTextLayout(origin, words, brush.Get());
   }
 
@@ -192,21 +246,15 @@ class Painter {
       roundStroke.Get());
   }
 
-  void line(const std::vector<D2D1_POINT_2F>& points, const D2D1_COLOR_F& color, float width, float opacity = 1.0f) {
-    ComPtr<ID2D1PathGeometry> path;
-    ComPtr<ID2D1GeometrySink> sink;
-    check(factory->CreatePathGeometry(&path), "create a path");
-    check(path->Open(&sink), "open a path");
-    sink->BeginFigure(points.front(), D2D1_FIGURE_BEGIN_HOLLOW);
-    sink->AddLines(points.data() + 1, static_cast<UINT32>(points.size() - 1));
-    sink->EndFigure(D2D1_FIGURE_END_OPEN);
-    check(sink->Close(), "close a path");
+  void line(const std::vector<D2D1_POINT_2F>& points, const D2D1_COLOR_F& color, float width, float opacity = 1.0f,
+      bool closed = false) {
+    const ComPtr<ID2D1PathGeometry> path = pathThrough(points, closed);
     useColor(color, opacity);
     target->DrawGeometry(path.Get(), brush.Get(), width, roundStroke.Get());
   }
 
   void curve(D2D1_POINT_2F start, D2D1_POINT_2F firstControl, D2D1_POINT_2F secondControl, D2D1_POINT_2F end,
-      const D2D1_COLOR_F& color, float width) {
+      const D2D1_COLOR_F& color, float width, float opacity = 1.0f) {
     ComPtr<ID2D1PathGeometry> path;
     ComPtr<ID2D1GeometrySink> sink;
     check(factory->CreatePathGeometry(&path), "create a path");
@@ -215,11 +263,23 @@ class Painter {
     sink->AddBezier(D2D1::BezierSegment(firstControl, secondControl, end));
     sink->EndFigure(D2D1_FIGURE_END_OPEN);
     check(sink->Close(), "close a path");
-    useColor(color, 1.0f);
+    useColor(color, opacity);
     target->DrawGeometry(path.Get(), brush.Get(), width, roundStroke.Get());
   }
 
  private:
+  ComPtr<ID2D1PathGeometry> pathThrough(const std::vector<D2D1_POINT_2F>& points, bool closed) {
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    check(factory->CreatePathGeometry(&path), "create a path");
+    check(path->Open(&sink), "open a path");
+    sink->BeginFigure(points.front(), closed ? D2D1_FIGURE_BEGIN_FILLED : D2D1_FIGURE_BEGIN_HOLLOW);
+    sink->AddLines(points.data() + 1, static_cast<UINT32>(points.size() - 1));
+    sink->EndFigure(closed ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+    check(sink->Close(), "close a path");
+    return path;
+  }
+
   void useColor(const D2D1_COLOR_F& color, float opacity) {
     brush->SetColor(color);
     brush->SetOpacity(opacity);
@@ -238,7 +298,6 @@ class Painter {
   ID2D1Factory* factory;
   ID2D1RenderTarget* target;
   ComPtr<ID2D1SolidColorBrush> brush;
-  ComPtr<ID2D1SolidColorBrush> accent;
   ComPtr<ID2D1StrokeStyle> roundStroke;
 };
 
@@ -343,22 +402,319 @@ void drawUsageLight(Painter& painter, const UsageLight& usage, D2D1_POINT_2F cen
     usage.shown);
 }
 
-void drawUsagePill(Painter& painter, const Lettering& lettering, const UsageLight& usage, const std::wstring& label, D2D1_POINT_2F led) {
-  const std::wstring value = usage.percent ? std::to_wstring(*usage.percent) + L"%" : L"n/a";
-  const std::wstring words = label + value;
+// A pill of labelled percents, each percent in the ink of its band, beside an anchor on the side given.
+void drawLabelPill(Painter& painter, const Lettering& lettering, const std::vector<PillPart>& parts, D2D1_POINT_2F anchor,
+    PillSide side, bool pinned, float opacity) {
   constexpr float pillHeight = 26.0f;
   constexpr float padding = 10.0f;
+  std::wstring words;
+  std::vector<Accent> accents;
+  for (const PillPart& part : parts) {
+    if (!words.empty()) {
+      words += L" \u00b7 ";
+    }
+    words += part.label;
+    const std::wstring value = part.percent ? std::to_wstring(*part.percent) + L"%" : L"n/a";
+    accents.push_back(Accent{DWRITE_TEXT_RANGE{static_cast<UINT32>(words.size()), static_cast<UINT32>(value.size())}, part.ink});
+    words += value;
+  }
   ComPtr<IDWriteTextLayout> layout;
   check(lettering.factory->CreateTextLayout(words.c_str(), static_cast<UINT32>(words.size()), lettering.label, 400.0f, pillHeight,
     &layout), "lay out the usage");
-  const DWRITE_TEXT_RANGE valueRange{static_cast<UINT32>(label.size()), static_cast<UINT32>(value.size())};
-  check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, valueRange), "embolden the usage");
+  for (const Accent& accent : accents) {
+    check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, accent.range), "embolden the usage");
+  }
   DWRITE_TEXT_METRICS metrics{};
   check(layout->GetMetrics(&metrics), "measure the usage");
-  const float left = led.x + 21.0f;
-  const D2D1_RECT_F pill = D2D1::RectF(left, led.y - pillHeight / 2.0f, left + metrics.width + 2.0f * padding, led.y + pillHeight / 2.0f);
-  painter.pill(pill, shellColor, usage.pinned ? outlineColor : knobInkColor, usage.pinned ? 2.6f : 1.8f, usage.pill);
-  painter.layout(layout.Get(), D2D1::Point2F(left + padding, pill.top), valueRange, outlineColor, inkOf(usage), usage.pill);
+  const float width = metrics.width + 2.0f * padding;
+  const float left = side == PillSide::rightOf ? anchor.x : anchor.x - width;
+  const D2D1_RECT_F pill = D2D1::RectF(left, anchor.y - pillHeight / 2.0f, left + width, anchor.y + pillHeight / 2.0f);
+  painter.pill(pill, shellColor, pinned ? outlineColor : knobInkColor, pinned ? 2.6f : 1.8f, opacity);
+  painter.layout(layout.Get(), D2D1::Point2F(left + padding, pill.top), accents, outlineColor, opacity);
+}
+
+struct CatPlace {
+  float x;
+  float facing;
+  float lift;
+};
+
+struct CatShape {
+  bool asleep;
+  float top;
+  float bottom;
+  Antenna antenna;
+};
+
+bool catShown(const CodexPet& cat) {
+  return cat.session || cat.week;
+}
+
+// The zoomies run under Galena and back, facing the way they go.
+CatPlace catPlace(const CodexPet& cat) {
+  if (!cat.zoomies) {
+    return CatPlace{catHomeX, 1.0f, 0.0f};
+  }
+  const float progress = std::min(1.0f, *cat.zoomies / zoomiesSeconds);
+  return CatPlace{catHomeX - catRun * std::sin(pi * progress), progress < 0.5f ? -1.0f : 1.0f,
+    5.0f * std::abs(std::sin(progress * 2.0f * pi * 7.0f))};
+}
+
+D2D1::Matrix3x2F catMatrix(const CatPlace& place) {
+  return D2D1::Matrix3x2F::Scale(place.facing, 1.0f) * D2D1::Matrix3x2F::Translation(place.x, catGroundY - place.lift);
+}
+
+D2D1_POINT_2F between(D2D1_POINT_2F from, D2D1_POINT_2F to, float share) {
+  return D2D1::Point2F(from.x + (to.x - from.x) * share, from.y + (to.y - from.y) * share);
+}
+
+// The antenna droops with the session used: straight up when it is fresh, hanging to the floor when it is spent.
+CatShape catShape(const Frame& frame) {
+  const CodexPet& cat = frame.pets.codex;
+  CatShape shape{};
+  shape.asleep = !frame.pets.awake || (cat.session && *cat.session >= 100);
+  shape.bottom = shape.asleep ? -2.0f : -11.0f;
+  shape.top = shape.bottom - (shape.asleep ? 36.0f : 40.0f);
+  const float droop = cat.session ? static_cast<float>(*cat.session) / 100.0f : 0.0f;
+  const Antenna& from = droop < 0.5f ? antennaUp : antennaBent;
+  const Antenna& to = droop < 0.5f ? antennaBent : antennaDown;
+  const float share = droop < 0.5f ? droop / 0.5f : (droop - 0.5f) / 0.5f;
+  const D2D1_POINT_2F base = D2D1::Point2F(-4.0f, shape.top);
+  for (std::size_t index = 0; index < shape.antenna.size(); ++index) {
+    const D2D1_POINT_2F offset = between(from[index], to[index], share);
+    shape.antenna[index] = D2D1::Point2F(base.x + offset.x, base.y + offset.y);
+  }
+  return shape;
+}
+
+void drawCatEye(Painter& painter, const Frame& frame, const CatShape& shape) {
+  const D2D1_POINT_2F eye = D2D1::Point2F(catHalfWidth * 0.5f, shape.top + (shape.bottom - shape.top) * 0.55f);
+  if (shape.asleep) {
+    painter.curve(D2D1::Point2F(eye.x - 6.0f, eye.y - 1.0f), D2D1::Point2F(eye.x - 3.0f, eye.y + 4.0f),
+      D2D1::Point2F(eye.x + 3.0f, eye.y + 4.0f), D2D1::Point2F(eye.x + 6.0f, eye.y - 1.0f), outlineColor, 3.0f);
+    return;
+  }
+  if (std::fmod(frame.seconds + 3.0f, 6.5f) < 0.18f) {
+    painter.line({D2D1::Point2F(eye.x - 6.5f, eye.y), D2D1::Point2F(eye.x + 6.5f, eye.y)}, outlineColor, 3.2f);
+    return;
+  }
+  painter.ellipse(eye, 6.5f, 6.5f, outlineColor);
+  painter.ellipse(D2D1::Point2F(eye.x + 1.6f, eye.y + 2.2f), 1.4f, 1.4f, shellColor);
+  painter.rectangle(eye.x - 8.0f, eye.y - 8.0f, eye.x + 8.0f, eye.y - 0.5f, shellColor);
+  painter.line({D2D1::Point2F(eye.x - 7.5f, eye.y - 0.5f), D2D1::Point2F(eye.x + 7.5f, eye.y - 0.5f)}, outlineColor, 3.2f);
+}
+
+// The mouth runs from the face's left edge and wraps into it, as Galena's does: a dark lip over a line of light, both
+// shaped like a small w.
+void drawCatMouth(Painter& painter, const CatShape& shape) {
+  constexpr int segments = 24;
+  const float start = -catHalfWidth + 2.6f;
+  const float end = -4.0f;
+  const float level = shape.top + (shape.bottom - shape.top) * 0.6f;
+  std::vector<D2D1_POINT_2F> lip;
+  std::vector<D2D1_POINT_2F> light;
+  for (int index = 0; index <= segments; ++index) {
+    const float x = start + (end - start) * static_cast<float>(index) / segments;
+    const float nearEdge = std::max(0.0f, 1.0f - (x + catHalfWidth) / 9.0f);
+    const float pastWrap = std::clamp((x - start - 5.0f) / (end - start - 5.0f), 0.0f, 1.0f);
+    const float y = level - 5.0f * nearEdge * nearEdge + 3.0f * std::abs(std::sin(2.0f * pi * pastWrap));
+    lip.push_back(D2D1::Point2F(x, y));
+    light.push_back(D2D1::Point2F(x, y + 4.2f));
+  }
+  const float opacity = shape.asleep ? 0.45f : 1.0f;
+  painter.line(light, catMouthColor, 5.0f, 0.22f * opacity);
+  painter.line(light, catMouthColor, 2.8f, opacity);
+  painter.line(lip, outlineColor, 2.4f);
+}
+
+void drawAntennaTip(Painter& painter, const CodexPet& cat, D2D1_POINT_2F tip) {
+  // A layered window lets the pointer through wherever it is fully transparent, so the tip's reach is painted all but invisibly.
+  painter.ellipse(tip, 11.0f, 11.0f, shadowColor, 2.0f / 255.0f);
+  if (!cat.week) {
+    painter.ellipse(tip, 5.2f, 5.2f, outlineColor);
+    painter.ellipse(tip, 3.4f, 3.4f, shellColor);
+    return;
+  }
+  const D2D1_COLOR_F& light = lightOf(cat.weekBand);
+  painter.glow(tip, 6.0f, 4.0f, glowGain * 0.8f * cat.brightness, light, 1.0f);
+  painter.ellipse(tip, 5.4f, 5.4f, outlineColor);
+  painter.shine(tip, 4.0f, mixed(light, white, 0.6f * (0.55f + 0.45f * cat.brightness)), mixed(light, black, 0.05f), 1.0f);
+}
+
+void drawCodexPet(ID2D1RenderTarget* target, Painter& painter, const Lettering& lettering, const Frame& frame,
+    const D2D1::Matrix3x2F& ground) {
+  const CodexPet& cat = frame.pets.codex;
+  const CatPlace place = catPlace(cat);
+  const CatShape shape = catShape(frame);
+  const float half = catHalfWidth;
+  const float top = shape.top;
+  target->SetTransform(ground);
+  painter.ellipse(D2D1::Point2F(place.x, catGroundY + 1.0f), 36.0f, 4.5f, shadowColor, 0.14f);
+  target->SetTransform(catMatrix(place) * ground);
+  if (!shape.asleep) {
+    for (const float x : {-25.0f, -12.0f, 12.0f, 25.0f}) {
+      painter.ellipse(D2D1::Point2F(x, -5.0f), 7.5f, 7.5f, outlineColor);
+      painter.ellipse(D2D1::Point2F(x, -5.0f), 5.0f, 5.0f, shellColor);
+    }
+  }
+  if (cat.zoomies) {
+    for (const float y : {top + 10.0f, top + 20.0f, top + 30.0f}) {
+      painter.line({D2D1::Point2F(-half - 8.0f, y), D2D1::Point2F(-half - 22.0f, y)}, outlineColor, 2.4f, 0.6f);
+    }
+  }
+  const std::vector<D2D1_POINT_2F> leftEar = {D2D1::Point2F(-half + 1.0f, top + 8.0f), D2D1::Point2F(-half + 5.0f, top - 11.0f),
+    D2D1::Point2F(-half + 22.0f, top + 1.0f)};
+  const std::vector<D2D1_POINT_2F> rightEar = {D2D1::Point2F(half - 1.0f, top + 8.0f), D2D1::Point2F(half - 5.0f, top - 11.0f),
+    D2D1::Point2F(half - 22.0f, top + 1.0f)};
+  // The outline goes down first and the fill over it, so that ears and body share one silhouette.
+  painter.line(leftEar, outlineColor, 2.0f * catEdge, 1.0f, true);
+  painter.line(rightEar, outlineColor, 2.0f * catEdge, 1.0f, true);
+  painter.outline(-half, top, half, shape.bottom, 12.0f, 2.0f * catEdge);
+  painter.polygon(leftEar, shellColor, 0.0f);
+  painter.polygon(rightEar, shellColor, 0.0f);
+  painter.roundedFill(-half, top, half, shape.bottom, 12.0f, shellColor);
+  drawCatMouth(painter, shape);
+  drawCatEye(painter, frame, shape);
+  const Antenna& antenna = shape.antenna;
+  painter.curve(antenna[0], antenna[1], antenna[2], antenna[3], outlineColor, 3.4f);
+  painter.ellipse(antenna[0], 5.5f, 3.5f, outlineColor);
+  drawAntennaTip(painter, cat, antenna[3]);
+  if (shape.asleep) {
+    const float drift = frame.pets.awake ? std::fmod(frame.seconds * 0.6f, 1.0f) : 0.3f;
+    const float y = top - 22.0f - 12.0f * drift;
+    painter.text(L"z", D2D1::RectF(4.0f, y - 10.0f, 24.0f, y + 10.0f), lettering.number, outlineColor,
+      1.0f - 0.8f * drift);
+  }
+}
+
+void drawCodexPill(Painter& painter, const Lettering& lettering, const Frame& frame) {
+  const CodexPet& cat = frame.pets.codex;
+  const CatPlace place = catPlace(cat);
+  const CatShape shape = catShape(frame);
+  const D2D1_POINT_2F tip = catMatrix(place).TransformPoint(shape.antenna[3]);
+  const float above = std::min(tip.y - 8.0f, catGroundY - place.lift + shape.top - 11.0f) - 20.0f;
+  drawLabelPill(painter, lettering, {PillPart{L"Session ", cat.session, inkOf(cat.session, cat.sessionBand)},
+    PillPart{L"Week ", cat.week, inkOf(cat.week, cat.weekBand)}}, D2D1::Point2F(pillRight, above), PillSide::leftOf, false, cat.pill);
+}
+
+struct BirdPose {
+  float lift;
+  float tiltDegrees;
+  float flap;
+  float spin;
+  float used;
+  bool landed;
+};
+
+// The reels hold the month's credits as tape: unused on the left, used on the right. Speaking, the bird hovers and its
+// reels turn; running low, it wobbles; out, it has landed with its tape gone slack; a new month rewinds the tape.
+BirdPose birdPose(const Frame& frame) {
+  const VoicePet& bird = frame.pets.voice;
+  const float used = static_cast<float>(*bird.used) / 100.0f;
+  BirdPose pose{0.0f, 0.0f, 0.0f, 0.0f, used, *bird.used >= 100};
+  const float seconds = frame.seconds;
+  if (bird.rewind) {
+    const float progress = std::min(1.0f, *bird.rewind / rewindSeconds);
+    const float from = static_cast<float>(bird.rewindFrom) / 100.0f;
+    pose.used = from + (used - from) * progress * progress * (3.0f - 2.0f * progress);
+    pose.spin = -seconds * 18.0f;
+  }
+  if (pose.landed) {
+    pose.lift = -4.5f;
+    return pose;
+  }
+  if (!frame.pets.awake) {
+    return pose;
+  }
+  if (frame.pets.speaking) {
+    pose.lift = 8.0f + 2.0f * std::sin(seconds * 5.0f);
+    pose.flap = std::sin(seconds * 2.0f * pi * 9.0f);
+    if (!bird.rewind) {
+      pose.spin = seconds * 3.0f;
+    }
+  }
+  if (bird.band != UsageBand::calm) {
+    pose.tiltDegrees = 5.0f * std::sin(seconds * 3.0f);
+  }
+  return pose;
+}
+
+D2D1::Matrix3x2F birdMatrix(const BirdPose& pose) {
+  return D2D1::Matrix3x2F::Rotation(pose.tiltDegrees, D2D1::Point2F(0.0f, -20.0f))
+    * D2D1::Matrix3x2F::Translation(birdX, perchY - pose.lift);
+}
+
+void drawTape(Painter& painter, D2D1_POINT_2F start, D2D1_POINT_2F firstControl, D2D1_POINT_2F secondControl, D2D1_POINT_2F end) {
+  painter.curve(start, firstControl, secondControl, end, outlineColor, 5.2f);
+  painter.curve(start, firstControl, secondControl, end, tapeColor, 2.8f);
+}
+
+// A wing is a loop of tape, pinched where it leaves the cassette.
+void drawWing(Painter& painter, D2D1_POINT_2F anchor, float degrees, float length, float width) {
+  constexpr int segments = 28;
+  const float angle = degrees * pi / 180.0f;
+  const D2D1_POINT_2F along = D2D1::Point2F(std::sin(angle), -std::cos(angle));
+  const D2D1_POINT_2F across = D2D1::Point2F(-along.y, along.x);
+  std::vector<D2D1_POINT_2F> loop;
+  for (int index = 0; index < segments; ++index) {
+    const float turn = 2.0f * pi * static_cast<float>(index) / segments;
+    const float reach = (1.0f - std::cos(turn)) * 0.5f;
+    const float side = std::sin(turn) * 0.6f * width * std::sqrt(reach);
+    loop.push_back(D2D1::Point2F(anchor.x + along.x * reach * length + across.x * side,
+      anchor.y + along.y * reach * length + across.y * side));
+  }
+  painter.line(loop, outlineColor, 5.2f, 1.0f, true);
+  painter.line(loop, tapeColor, 2.8f, 1.0f, true);
+}
+
+void drawReel(Painter& painter, D2D1_POINT_2F center, float tape, float spin) {
+  painter.ellipse(center, tape, tape, tapeColor);
+  painter.ellipse(center, 4.4f, 4.4f, shellColor);
+  painter.ring(center, 4.4f, outlineColor, 1.1f);
+  for (int spoke = 0; spoke < 3; ++spoke) {
+    const float angle = spin + 2.0f * pi * static_cast<float>(spoke) / 3.0f;
+    const D2D1_POINT_2F direction = D2D1::Point2F(std::cos(angle), std::sin(angle));
+    painter.line({D2D1::Point2F(center.x + direction.x * 2.0f, center.y + direction.y * 2.0f),
+      D2D1::Point2F(center.x + direction.x * 3.5f, center.y + direction.y * 3.5f)}, knobInkColor, 1.0f);
+  }
+  painter.ellipse(center, 1.6f, 1.6f, outlineColor);
+}
+
+float reelRadius(float share) {
+  return std::sqrt(emptyReel * emptyReel + share * (fullReel * fullReel - emptyReel * emptyReel));
+}
+
+void drawVoicePet(ID2D1RenderTarget* target, Painter& painter, const Frame& frame, const D2D1::Matrix3x2F& headWorld) {
+  const BirdPose pose = birdPose(frame);
+  target->SetTransform(birdMatrix(pose) * headWorld);
+  if (pose.landed) {
+    drawTape(painter, D2D1::Point2F(-20.0f, -34.0f), D2D1::Point2F(-36.0f, -30.0f), D2D1::Point2F(-40.0f, 0.0f),
+      D2D1::Point2F(-27.0f, 1.0f));
+    drawTape(painter, D2D1::Point2F(20.0f, -34.0f), D2D1::Point2F(36.0f, -28.0f), D2D1::Point2F(42.0f, 0.0f),
+      D2D1::Point2F(30.0f, 1.0f));
+  } else {
+    drawWing(painter, D2D1::Point2F(-5.0f, -35.0f), -50.0f + 26.0f * pose.flap, 22.0f, 7.0f);
+    drawWing(painter, D2D1::Point2F(-5.0f, -35.0f), -18.0f + 26.0f * pose.flap, 25.0f, 8.0f);
+    painter.line({D2D1::Point2F(-6.0f, 0.0f), D2D1::Point2F(-6.0f, -5.0f)}, outlineColor, 2.6f);
+    painter.line({D2D1::Point2F(5.0f, 0.0f), D2D1::Point2F(5.0f, -5.0f)}, outlineColor, 2.6f);
+  }
+  painter.polygon({D2D1::Point2F(-15.0f, -4.5f), D2D1::Point2F(15.0f, -4.5f), D2D1::Point2F(18.0f, -9.5f),
+    D2D1::Point2F(-18.0f, -9.5f)}, shellColor, 2.4f);
+  painter.box(-24.0f, -35.5f, 24.0f, -9.5f, 6.0f, shellColor, 2.8f);
+  painter.rectangle(-22.6f, -28.0f, 22.6f, -18.0f, shadeColor);
+  drawReel(painter, D2D1::Point2F(-11.0f, -23.0f), reelRadius(1.0f - pose.used), pose.spin);
+  drawReel(painter, D2D1::Point2F(11.0f, -23.0f), reelRadius(pose.used), pose.spin);
+  painter.polygon({D2D1::Point2F(25.4f, -26.0f), D2D1::Point2F(31.0f, -26.0f), D2D1::Point2F(31.0f, -20.0f),
+    D2D1::Point2F(25.4f, -20.0f)}, pencilColor, 1.6f);
+  painter.polygon({D2D1::Point2F(31.0f, -26.0f), D2D1::Point2F(37.5f, -23.0f), D2D1::Point2F(31.0f, -20.0f)}, woodColor, 1.6f);
+  painter.polygon({D2D1::Point2F(35.3f, -24.0f), D2D1::Point2F(37.5f, -23.0f), D2D1::Point2F(35.3f, -22.0f)}, outlineColor, 0.0f);
+}
+
+void drawVoicePill(Painter& painter, const Lettering& lettering, const Frame& frame, const D2D1::Matrix3x2F& head) {
+  const VoicePet& bird = frame.pets.voice;
+  const D2D1_POINT_2F anchor = (birdMatrix(birdPose(frame)) * head).TransformPoint(D2D1::Point2F(44.0f, -23.0f));
+  drawLabelPill(painter, lettering, {PillPart{L"Voice ", bird.used, inkOf(bird.used, bird.band)}}, anchor, PillSide::rightOf, false,
+    bird.pill);
 }
 
 void drawEye(Painter& painter, const Frame& frame) {
@@ -391,6 +747,34 @@ D2D1_POINT_2F knobPoint(const Frame& frame, float scale) {
   return onCanvas(frame, scale, D2D1::Point2F(knobX, knobY));
 }
 
+bool onCodexPet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
+  if (!catShown(frame.pets.codex)) {
+    return false;
+  }
+  D2D1::Matrix3x2F toCat = catMatrix(catPlace(frame.pets.codex)) * groundMatrix(scale);
+  if (!toCat.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F local = toCat.TransformPoint(canvasPoint);
+  const CatShape shape = catShape(frame);
+  const float apartX = local.x - shape.antenna[3].x;
+  const float apartY = local.y - shape.antenna[3].y;
+  return (std::abs(local.x) <= catHalfWidth + 5.0f && local.y >= shape.top - 12.0f && local.y <= 4.0f)
+    || apartX * apartX + apartY * apartY <= 121.0f;
+}
+
+bool onVoicePet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
+  if (!frame.pets.voice.used) {
+    return false;
+  }
+  D2D1::Matrix3x2F toBird = birdMatrix(birdPose(frame)) * headPlacement(frame, scale);
+  if (!toBird.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F local = toBird.TransformPoint(canvasPoint);
+  return local.x >= -27.0f && local.x <= 39.0f && local.y >= -45.0f && local.y <= 2.0f;
+}
+
 bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
   D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
   if (!toHead.Invert()) {
@@ -402,7 +786,7 @@ bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
 
 void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lettering& lettering, const Frame& frame, float scale) {
   Painter painter(factory, target);
-  const auto ground = D2D1::Matrix3x2F::Scale(scale, scale);
+  const auto ground = groundMatrix(scale);
   const auto world = D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight) * ground;
   const auto head = headTransform(frame);
 
@@ -412,6 +796,9 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
 
   target->SetTransform(world);
   drawLegs(painter, head, frame);
+  if (catShown(frame.pets.codex)) {
+    drawCodexPet(target, painter, lettering, frame, ground);
+  }
 
   target->SetTransform(head * world);
   // A layered window lets clicks through wherever it is fully transparent, so the knob's reach is painted all but invisibly.
@@ -426,6 +813,9 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
   drawEye(painter, frame);
   drawKnob(painter, frame);
+  if (frame.pets.voice.used) {
+    drawVoicePet(target, painter, frame, head * world);
+  }
 
   target->SetTransform(world);
   if (frame.knobShown > 0.0f) {
@@ -433,8 +823,18 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   }
   for (std::size_t index = 0; index < usageLightCount; ++index) {
     if (frame.usage[index].pill > 0.0f) {
-      drawUsagePill(painter, lettering, frame.usage[index], ledLabels[index], head.TransformPoint(D2D1::Point2F(ledX, ledYs[index])));
+      const UsageLight& usage = frame.usage[index];
+      const D2D1_POINT_2F led = head.TransformPoint(D2D1::Point2F(ledX, ledYs[index]));
+      drawLabelPill(painter, lettering, {PillPart{ledLabels[index], usage.percent, inkOf(usage.percent, usage.band)}},
+        D2D1::Point2F(led.x + 21.0f, led.y), PillSide::rightOf, usage.pinned, usage.pill);
     }
+  }
+  if (frame.pets.voice.used && frame.pets.voice.pill > 0.0f) {
+    drawVoicePill(painter, lettering, frame, head);
+  }
+  target->SetTransform(ground);
+  if (catShown(frame.pets.codex) && frame.pets.codex.pill > 0.0f) {
+    drawCodexPill(painter, lettering, frame);
   }
   target->SetTransform(D2D1::Matrix3x2F::Identity());
 }

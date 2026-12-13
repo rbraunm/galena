@@ -58,6 +58,10 @@ struct Options {
   UsageValues renderUsage;
   bool renderHover = false;
   bool renderPinned = false;
+  PetValues renderPets;
+  bool renderPetHover = false;
+  std::optional<float> renderZoomies;
+  std::optional<float> renderRewind;
   std::wstring mixPath;
   std::wstring mixInto;
 };
@@ -130,6 +134,10 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderPinned = true;
       continue;
     }
+    if (name == L"--petHover") {
+      options.renderPetHover = true;
+      continue;
+    }
     if (index + 1 >= count) {
       throw std::runtime_error("unknown option or missing value: " + narrow(name));
     }
@@ -158,6 +166,16 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderUsage[usageIndex("week")] = usageValue("--usageWeek", narrow(value));
     } else if (name == L"--usageFable") {
       options.renderUsage[usageIndex("fable")] = usageValue("--usageFable", narrow(value));
+    } else if (name == L"--petSession") {
+      options.renderPets[petValueIndex("codexSession")] = usageValue("--petSession", narrow(value));
+    } else if (name == L"--petWeek") {
+      options.renderPets[petValueIndex("codexWeek")] = usageValue("--petWeek", narrow(value));
+    } else if (name == L"--petVoice") {
+      options.renderPets[petValueIndex("voice")] = usageValue("--petVoice", narrow(value));
+    } else if (name == L"--zoomies") {
+      options.renderZoomies = numberOption(name, value, 0.0f, zoomiesSeconds);
+    } else if (name == L"--rewind") {
+      options.renderRewind = numberOption(name, value, 0.0f, rewindSeconds);
     } else if (name == L"--mix") {
       options.mixPath = value;
     } else if (name == L"--into") {
@@ -358,12 +376,16 @@ class Body {
         }
         overKnob = onKnob(lParam);
         overUsage = !overKnob && onUsage(lParam);
+        overCodexPet = onCodexPet(shownFrame, pixelScale, clientPoint(lParam));
+        overVoicePet = onVoicePet(shownFrame, pixelScale, clientPoint(lParam));
         return 0;
       }
       case WM_MOUSELEAVE:
         watchingLeave = false;
         overKnob = false;
         overUsage = false;
+        overCodexPet = false;
+        overVoicePet = false;
         return 0;
       case WM_MOUSEWHEEL: {
         const POINT screen{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
@@ -449,10 +471,16 @@ class Body {
     return x * x + y * y <= reach * reach;
   }
 
-  bool onUsage(LPARAM clientPoint) const {
-    const D2D1_POINT_2F point = D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(clientPoint))),
-      static_cast<float>(static_cast<short>(HIWORD(clientPoint))));
-    return !onKnob(clientPoint) && onUsagePanel(shownFrame, pixelScale, point);
+  static D2D1_POINT_2F clientPoint(LPARAM point) {
+    return D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(point))), static_cast<float>(static_cast<short>(HIWORD(point))));
+  }
+
+  bool onUsage(LPARAM point) const {
+    return !onKnob(point) && onUsagePanel(shownFrame, pixelScale, clientPoint(point));
+  }
+
+  bool awake() const {
+    return speaking || std::string_view(link->name) == "ready";
   }
 
   void setVolume(int next) {
@@ -608,6 +636,31 @@ class Body {
       reading.setAt = std::chrono::steady_clock::now();
       return "ok";
     }
+    if (verb == "pet") {
+      if (rest.empty()) {
+        std::string reply = "ok";
+        for (std::size_t index = 0; index < petValueCount; ++index) {
+          const std::optional<int>& percent = petReadings[index].percent;
+          reply += std::string(" ") + petValueNames[index] + "=" + (percent ? std::to_string(*percent) : std::string("unknown"));
+        }
+        return reply;
+      }
+      const size_t split = rest.find(' ');
+      if (split == std::string::npos) {
+        throw std::runtime_error("pet takes a value, codexSession, codexWeek or voice, and its whole percent used from 0 to 100 or "
+          "unknown, or reset and the window that started over, codexSession or voice");
+      }
+      const std::string name = rest.substr(0, split);
+      const std::string value = rest.substr(split + 1);
+      if (name == "reset") {
+        startOver(value);
+        return "ok";
+      }
+      UsageReading& reading = petReadings[petValueIndex(name)];
+      reading.percent = usageValue("pet " + name, value);
+      reading.setAt = std::chrono::steady_clock::now();
+      return "ok";
+    }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
     }
@@ -636,6 +689,26 @@ class Body {
     throw std::runtime_error("unknown command \"" + line + "\"");
   }
 
+  // A window starting over is shown only to someone there to see it: the cat runs, or the bird rewinds its tape from what
+  // it last showed.
+  void startOver(const std::string& startedWindow) {
+    const auto now = std::chrono::steady_clock::now();
+    if (startedWindow == "codexSession") {
+      if (awake()) {
+        zoomiesAt = now;
+      }
+      return;
+    }
+    if (startedWindow == "voice") {
+      if (awake()) {
+        rewindAt = now;
+        rewindFrom = petReadings[petValueIndex("voice")].percent.value_or(100);
+      }
+      return;
+    }
+    throw std::runtime_error("pet reset takes the window that started over, codexSession or voice, not \"" + startedWindow + "\"");
+  }
+
   void startNextUtterance() {
     Utterance next = std::move(queue.front());
     queue.pop_front();
@@ -645,31 +718,74 @@ class Body {
   }
 
   // A value not refreshed within the hold becomes unknown, so a client that has gone leaves no stale number behind.
-  UsageLights advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool awake) {
+  void expire(UsageReading& reading, const std::string& what, std::chrono::steady_clock::time_point now) {
+    const int holdSeconds = settings.usage.holdSeconds;
+    if (reading.percent && std::chrono::duration<float>(now - reading.setAt).count() > static_cast<float>(holdSeconds)) {
+      reading.percent.reset();
+      if (journal) {
+        journal->write("INFO", "the " + what + " was not refreshed for " + std::to_string(holdSeconds) + " seconds; it is unknown now");
+      }
+    }
+  }
+
+  float advanceEbb(UsageReading& reading, float elapsed, bool moving) {
     const UsageSettings& chosen = settings.usage;
-    const bool moving = chosen.ebb && awake && !motionReduced(chosen);
+    if (reading.percent && moving) {
+      const UsageEbb ebb = usageEbb(*reading.percent, chosen);
+      if (ebb.period > 0.0f) {
+        reading.phase = std::fmod(reading.phase + elapsed / ebb.period, 1.0f);
+      }
+    }
+    return usageBrightness(reading.percent, chosen, reading.phase, moving);
+  }
+
+  static float fade(float shown, bool wanted, float elapsed) {
+    return wanted ? std::min(1.0f, shown + elapsed * 8.0f) : std::max(0.0f, shown - elapsed / usagePillFadeSeconds);
+  }
+
+  UsageLights advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool moving) {
+    const UsageSettings& chosen = settings.usage;
     UsageValues percents;
     std::array<float, usageLightCount> brightness{};
     for (std::size_t index = 0; index < usageLightCount; ++index) {
       UsageReading& reading = usageReadings[index];
-      if (reading.percent && std::chrono::duration<float>(now - reading.setAt).count() > static_cast<float>(chosen.holdSeconds)) {
-        reading.percent.reset();
-        if (journal) {
-          journal->write("INFO", std::string("the ") + usageNames[index] + " usage was not refreshed for "
-            + std::to_string(chosen.holdSeconds) + " seconds; it is unknown now");
-        }
-      }
-      if (reading.percent && moving) {
-        const UsageEbb ebb = usageEbb(*reading.percent, chosen);
-        if (ebb.period > 0.0f) {
-          reading.phase = std::fmod(reading.phase + elapsed / ebb.period, 1.0f);
-        }
-      }
+      expire(reading, std::string(usageNames[index]) + " usage", now);
+      brightness[index] = advanceEbb(reading, elapsed, moving);
       percents[index] = reading.percent;
-      brightness[index] = usageBrightness(reading.percent, chosen, reading.phase, moving);
     }
-    usagePill = overUsage ? std::min(1.0f, usagePill + elapsed * 8.0f) : std::max(0.0f, usagePill - elapsed / usagePillFadeSeconds);
+    usagePill = fade(usagePill, overUsage, elapsed);
     return usageLights(percents, chosen, brightness, usagePill, usagePinned);
+  }
+
+  static std::optional<float> secondsSince(std::optional<std::chrono::steady_clock::time_point>& start,
+      std::chrono::steady_clock::time_point now, float length) {
+    if (!start) {
+      return std::nullopt;
+    }
+    const float seconds = std::chrono::duration<float>(now - *start).count();
+    if (seconds >= length) {
+      start.reset();
+      return std::nullopt;
+    }
+    return seconds;
+  }
+
+  Pets advancePets(std::chrono::steady_clock::time_point now, float elapsed, bool moving) {
+    PetValues values;
+    for (std::size_t index = 0; index < petValueCount; ++index) {
+      expire(petReadings[index], std::string(petValueNames[index]) + " value", now);
+      values[index] = petReadings[index].percent;
+    }
+    PetMotion motion;
+    motion.weekBrightness = advanceEbb(petReadings[petValueIndex("codexWeek")], elapsed, moving);
+    codexPill = fade(codexPill, overCodexPet, elapsed);
+    voicePill = fade(voicePill, overVoicePet, elapsed);
+    motion.codexPill = codexPill;
+    motion.voicePill = voicePill;
+    motion.zoomies = secondsSince(zoomiesAt, now, zoomiesSeconds);
+    motion.rewind = secondsSince(rewindAt, now, rewindSeconds);
+    motion.rewindFrom = rewindFrom;
+    return petsFrom(values, settings.usage, awake(), speaking, motion);
   }
 
   void tick() {
@@ -694,8 +810,8 @@ class Body {
       if (!speaking) {
         animator.setMood(*restingMood);
       }
-      const bool awake = speaking || std::string_view(link->name) == "ready";
-      animator.setAwake(awake);
+      const bool isAwake = awake();
+      animator.setAwake(isAwake);
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
       frame.powerButton = wantsPress;
@@ -704,7 +820,9 @@ class Body {
       knobShown = knobWanted ? std::min(1.0f, knobShown + elapsed * 8.0f) : std::max(0.0f, knobShown - elapsed * 3.0f);
       frame.volume = volume;
       frame.knobShown = knobShown;
-      frame.usage = advanceUsage(now, elapsed, awake);
+      const bool moving = settings.usage.ebb && isAwake && !motionReduced(settings.usage);
+      frame.usage = advanceUsage(now, elapsed, moving);
+      frame.pets = advancePets(now, elapsed, moving);
       buttonPoint = powerButtonPoint(frame, pixelScale);
       knobAt = knobPoint(frame, pixelScale);
       shownFrame = frame;
@@ -739,6 +857,14 @@ class Body {
   bool watchingLeave = false;
   std::array<UsageReading, usageLightCount> usageReadings{};
   float usagePill = 0.0f;
+  std::array<UsageReading, petValueCount> petReadings{};
+  bool overCodexPet = false;
+  bool overVoicePet = false;
+  float codexPill = 0.0f;
+  float voicePill = 0.0f;
+  std::optional<std::chrono::steady_clock::time_point> zoomiesAt;
+  std::optional<std::chrono::steady_clock::time_point> rewindAt;
+  int rewindFrom = 100;
   POINT pressStart{};
   Frame shownFrame;
   int volume = recordedVolume;
@@ -777,6 +903,16 @@ void renderStill(const Options& options) {
     brightness[index] = usageBrightness(percent, chosen, phase, moving);
   }
   frame.usage = usageLights(options.renderUsage, chosen, brightness, options.renderHover ? 1.0f : 0.0f, options.renderPinned);
+  const std::optional<int>& week = options.renderPets[petValueIndex("codexWeek")];
+  const float weekPeriod = week ? usageEbb(*week, chosen).period : 0.0f;
+  PetMotion motion;
+  motion.weekBrightness = usageBrightness(week, chosen, weekPeriod > 0.0f ? std::fmod(options.renderSeconds / weekPeriod, 1.0f) : 0.0f,
+    moving);
+  motion.codexPill = options.renderPetHover ? 1.0f : 0.0f;
+  motion.voicePill = motion.codexPill;
+  motion.zoomies = options.renderZoomies;
+  motion.rewind = options.renderRewind;
+  frame.pets = petsFrom(options.renderPets, chosen, !options.renderAsleep, options.renderLevel > 0.0f, motion);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

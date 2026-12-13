@@ -367,20 +367,49 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
     stop.wait(min(refresh, max(0.05, nextAsk - time.monotonic())))
 
 
-def watchVoiceCredits(resets, read=voice.readCredits, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
-    longestBackOff=longestBackOffSeconds):
-  """Reads ElevenLabs' credits every poll seconds (give or take jitter) until stop is set, and gives their reset time
-  to resets to notice the month starting over. A failed read is logged and backs off up to longestBackOff."""
+def showPetReset(window, pipe=body.pipeName):
+  """Tells the body's pet that window started over, before the new window's value reaches it."""
+  try:
+    body.sendCommand(f"pet reset {window}", pipe)
+  except body.BodyNotRunning:
+    pass
+  except body.BodyError as error:
+    log.warning(f"the {window} reset was not shown: {error}")
+
+
+def shownCredits(credits):
+  """The body's voice value: the whole percent of the month's credits used, 100 only once none are left."""
+  if credits.used >= credits.limit:
+    return 100
+  return min(99, wholePercent(credits.percent()))
+
+
+def watchVoiceCredits(resets, read=voice.readCredits, pipe=body.pipeName, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
+    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds):
+  """Keeps the body's voice pet on ElevenLabs' credits until stop is set: reads them every poll seconds (give or take
+  jitter), backing off up to longestBackOff while reading fails, and sends the value every refresh seconds. Each
+  reading's reset time goes to resets to notice the month starting over, which is shown on the pet."""
   stop = stop or threading.Event()
+  shown = None
+  nextRead = time.monotonic()
   backOff = poll
   while not stop.is_set():
+    if time.monotonic() >= nextRead:
+      try:
+        credits = read()
+        shown = shownCredits(credits)
+        if resets.observe("voice", credits.resetsAt, datetime.datetime.now(datetime.timezone.utc)):
+          showPetReset("voice", pipe)
+        backOff = poll
+      except (voice.VoiceError, resetsModule.ResetError, OSError) as error:
+        shown = None
+        backOff = min(backOff * 2, longestBackOff)
+        log.warning(f"ElevenLabs' credits are unknown: {error}")
+      nextRead = time.monotonic() + max(0.0, (poll if shown is not None else backOff) + random.uniform(-jitter, jitter))
     try:
-      credits = read()
-      resets.observe("voice", credits.resetsAt, datetime.datetime.now(datetime.timezone.utc))
-      backOff = poll
-      wait = poll
-    except (voice.VoiceError, resetsModule.ResetError, OSError) as error:
-      backOff = min(backOff * 2, longestBackOff)
-      wait = backOff
-      log.warning(f"ElevenLabs' credits are unknown: {error}")
-    stop.wait(max(0.05, wait + random.uniform(-jitter, jitter)))
+      body.sendCommand(f"pet voice {'unknown' if shown is None else shown}", pipe)
+    except body.BodyNotRunning:
+      pass
+    except body.BodyError as error:
+      log.warning(f"the voice credits were not shown: {error}")
+    stop.wait(min(refresh, max(0.05, nextRead - time.monotonic())))
