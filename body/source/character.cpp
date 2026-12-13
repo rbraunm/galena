@@ -487,6 +487,34 @@ CatShape catShape(const Frame& frame) {
   return shape;
 }
 
+D2D1_POINT_2F onBezier(const std::array<D2D1_POINT_2F, 4>& points, float share) {
+  const float rest = 1.0f - share;
+  const float weights[] = {rest * rest * rest, 3.0f * rest * rest * share, 3.0f * rest * share * share, share * share * share};
+  D2D1_POINT_2F point = D2D1::Point2F(0.0f, 0.0f);
+  for (std::size_t index = 0; index < points.size(); ++index) {
+    point.x += weights[index] * points[index].x;
+    point.y += weights[index] * points[index].y;
+  }
+  return point;
+}
+
+// A soft ear: a gentle rise from the top edge to a rounded tip, then a curve down into the side. side is -1 for the
+// left ear and 1 for the right.
+std::vector<D2D1_POINT_2F> catEar(float top, float side) {
+  const auto at = [side, top](float fromEdge, float y) { return D2D1::Point2F(side * (catHalfWidth - fromEdge), top + y); };
+  const std::array<D2D1_POINT_2F, 4> rise = {at(26.0f, 1.0f), at(17.0f, -1.0f), at(9.0f, -12.0f), at(5.0f, -12.5f)};
+  const std::array<D2D1_POINT_2F, 4> fall = {at(5.0f, -12.5f), at(1.5f, -13.0f), at(0.0f, -4.0f), at(0.0f, 12.0f)};
+  constexpr int segments = 12;
+  std::vector<D2D1_POINT_2F> ear;
+  for (int index = 0; index <= segments; ++index) {
+    ear.push_back(onBezier(rise, static_cast<float>(index) / segments));
+  }
+  for (int index = 1; index <= segments; ++index) {
+    ear.push_back(onBezier(fall, static_cast<float>(index) / segments));
+  }
+  return ear;
+}
+
 void drawCatEye(Painter& painter, const Frame& frame, const CatShape& shape) {
   const D2D1_POINT_2F eye = D2D1::Point2F(catHalfWidth * 0.5f, shape.top + (shape.bottom - shape.top) * 0.55f);
   if (shape.asleep) {
@@ -565,10 +593,8 @@ void drawCodexPet(ID2D1RenderTarget* target, Painter& painter, const Lettering& 
       painter.line({D2D1::Point2F(-half - 8.0f, y), D2D1::Point2F(-half - 22.0f, y)}, outlineColor, 2.4f, 0.6f);
     }
   }
-  const std::vector<D2D1_POINT_2F> leftEar = {D2D1::Point2F(-half + 1.0f, top + 8.0f), D2D1::Point2F(-half + 5.0f, top - 11.0f),
-    D2D1::Point2F(-half + 22.0f, top + 1.0f)};
-  const std::vector<D2D1_POINT_2F> rightEar = {D2D1::Point2F(half - 1.0f, top + 8.0f), D2D1::Point2F(half - 5.0f, top - 11.0f),
-    D2D1::Point2F(half - 22.0f, top + 1.0f)};
+  const std::vector<D2D1_POINT_2F> leftEar = catEar(top, -1.0f);
+  const std::vector<D2D1_POINT_2F> rightEar = catEar(top, 1.0f);
   // The outline goes down first and the fill over it, so that ears and body share one silhouette.
   painter.line(leftEar, outlineColor, 2.0f * catEdge, 1.0f, true);
   painter.line(rightEar, outlineColor, 2.0f * catEdge, 1.0f, true);
