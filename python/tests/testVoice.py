@@ -1,3 +1,4 @@
+import datetime
 import json
 import os
 import tempfile
@@ -136,6 +137,44 @@ class VoiceSynthesis(unittest.TestCase):
     with self.assertRaises(voice.VoiceError) as raised:
       self.voiceAnswering((200, toneSamples(0.1)), settings=settings).synthesize("Done.", "neutral")
     self.assertTrue(str(raised.exception).startswith(f"{settings} is not readable JSON: "), raised.exception)
+
+
+
+class Credits(unittest.TestCase):
+  def setUp(self):
+    patcher = mock.patch.object(voice, "readSecret", return_value={"apiKey": apiKey})
+    patcher.start()
+    self.addCleanup(patcher.stop)
+
+  def read(self, *answers):
+    self.transport = RecordingTransport(answers)
+    return voice.readCredits(self.transport)
+
+  def testTheSubscriptionGivesUseLimitAndReset(self):
+    credits = self.read((200, {"character_count": 714150, "character_limit": 731000, "next_character_count_reset_unix": 1798070918,
+      "tier": "pro"}))
+    self.assertEqual(credits, voice.Credits(714150, 731000,
+      datetime.datetime(2026, 12, 24, 0, 8, 38, tzinfo=datetime.timezone.utc)))
+    self.assertAlmostEqual(credits.percent(), 97.695, places=3)
+    request = self.transport.requests[0]
+    self.assertEqual((request.method, urlsplit(request.url).path, request.headers["xi-api-key"]),
+      ("GET", "/v1/user/subscription", apiKey))
+
+  def testAnAnswerMissingAFieldIsRefused(self):
+    with self.assertRaisesRegex(voice.VoiceError, "no next_character_count_reset_unix"):
+      self.read((200, {"character_count": 1, "character_limit": 731000}))
+
+  def testACountThatIsNotACountIsRefused(self):
+    with self.assertRaisesRegex(voice.VoiceError, "character_count is '12', not a count"):
+      self.read((200, {"character_count": "12", "character_limit": 731000, "next_character_count_reset_unix": 1}))
+
+  def testAZeroLimitIsRefused(self):
+    with self.assertRaisesRegex(voice.VoiceError, "credit limit of 0"):
+      self.read((200, {"character_count": 0, "character_limit": 0, "next_character_count_reset_unix": 1}))
+
+  def testARefusalIsReported(self):
+    with self.assertRaisesRegex(voice.VoiceError, "ElevenLabs answered 401: Invalid API key"):
+      self.read((401, {"detail": {"status": "invalid_api_key", "message": "Invalid API key"}}))
 
 
 if __name__ == "__main__":

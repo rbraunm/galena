@@ -1,10 +1,13 @@
 """Galena's tools as a worker process of the front (galenaMcp), which starts it with python -m galenaMcp.worker. While it
-runs it also keeps the body's usage lights on the Claude plan's usage."""
+runs it also keeps the body's usage lights on the Claude plan's usage, and notices the plan's weeks and ElevenLabs'
+month starting over."""
 import threading
 
-from galenaClient import usage
+from galenaClient import resets, usage
 from galenaMcp.server import server
 
 usage.keepLog(usage.logPath())
-threading.Thread(target=usage.watchUsage, daemon=True).start()
+watch = resets.ResetWatch(resets.resetsPath())
+threading.Thread(target=usage.watchUsage, kwargs={"resets": watch}, daemon=True).start()
+threading.Thread(target=usage.watchVoiceCredits, args=(watch,), daemon=True).start()
 server.run()

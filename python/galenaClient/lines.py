@@ -1,5 +1,6 @@
-"""The lines Galena says by itself, when there is no Claude session to say them. They are recorded once, into the
-folder the body plays them from, so the body needs neither Python nor ElevenLabs at the moment it speaks."""
+"""The lines Galena says without making them at the moment: when there is no Claude session to say them, and about
+usage, including when ElevenLabs has no credits left to make a line. They are recorded once, ahead of need, into the
+folder the body plays them from, so the body needs neither Python nor ElevenLabs credits at the moment it speaks."""
 import os
 
 from galenaClient.voice import writeRecording
@@ -7,6 +8,14 @@ from galenaClient.voice import writeRecording
 recordedLines = {
   "login.wav": ("worried", "I can't reach Claude. I think you need to sign in again. Right-click me to do it."),
   "gaveUp.wav": ("worried", "Claude keeps stopping, so I've stopped trying to start it. Have a look at my log."),
+  "voiceLow.wav": ("worried", "My voice credits are running low. I'll keep it short until they come back."),
+  "voiceOut.wav": ("sorry", "I'm out of voice credits, so I'll go quiet. Everything I'd say is still in writing."),
+  "voiceBack.wav": ("pleased", "My voice credits just came back. I can talk again."),
+  "claudeLow.wav": ("worried", "Heads up. Claude's weekly usage is nearly gone."),
+  "claudeOut.wav": ("worried", "Claude's out of usage for the week. It comes back when the week resets."),
+  "claudeBack.wav": ("pleased", "Claude's week just reset. Plenty of room again."),
+  "fableLow.wav": ("worried", "Fable's weekly usage is running low."),
+  "fableBack.wav": ("pleased", "Fable just reset for the week."),
 }
 
 

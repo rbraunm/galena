@@ -18,7 +18,8 @@ import threading
 import time
 from ctypes import wintypes
 
-from galenaClient import body
+from galenaClient import body, voice
+from galenaClient import resets as resetsModule
 
 log = logging.getLogger("galena.usage")
 claudeArguments = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -317,11 +318,25 @@ def show(values, pipe=body.pipeName):
     body.sendCommand(f"usage {name} {'unknown' if value is None else value}", pipe)
 
 
+def observeResets(resets, usage, now):
+  """Tells resets the next reset of each window the usage reports, and returns the names of the windows that started
+  over."""
+  started = []
+  if usage.week is not None and resets.observe("week", usage.week.resetsAt, now):
+    started.append("week")
+  for model, name in scopedLights.items():
+    limit = usage.models.get(model)
+    if limit is not None and resets.observe(name, limit.resetsAt, now):
+      started.append(name)
+  return started
+
+
 def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
-    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds):
+    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds, resets=None):
   """Keeps the body's usage lights on the plan's usage until stop is set: asks every poll seconds (give or take
   jitter), backing off up to longestBackOff while asking fails, and sends the values every refresh seconds so that a
-  restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why."""
+  restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why. Each answer is
+  also given to resets, when there is one, to notice a week starting over."""
   stop = stop or threading.Event()
   usage = None
   nextAsk = time.monotonic()
@@ -332,7 +347,9 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
       try:
         usage = read()
         backOff = poll
-      except (UsageError, OSError) as error:
+        if resets is not None:
+          observeResets(resets, usage, datetime.datetime.now(datetime.timezone.utc))
+      except (UsageError, OSError, resetsModule.ResetError) as error:
         usage = None
         backOff = min(backOff * 2, longestBackOff)
         log.warning(f"the usage is unknown: {error}")
@@ -348,3 +365,22 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
     except body.BodyError as error:
       log.warning(f"the usage was not shown: {error}")
     stop.wait(min(refresh, max(0.05, nextAsk - time.monotonic())))
+
+
+def watchVoiceCredits(resets, read=voice.readCredits, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
+    longestBackOff=longestBackOffSeconds):
+  """Reads ElevenLabs' credits every poll seconds (give or take jitter) until stop is set, and gives their reset time
+  to resets to notice the month starting over. A failed read is logged and backs off up to longestBackOff."""
+  stop = stop or threading.Event()
+  backOff = poll
+  while not stop.is_set():
+    try:
+      credits = read()
+      resets.observe("voice", credits.resetsAt, datetime.datetime.now(datetime.timezone.utc))
+      backOff = poll
+      wait = poll
+    except (voice.VoiceError, resetsModule.ResetError, OSError) as error:
+      backOff = min(backOff * 2, longestBackOff)
+      wait = backOff
+      log.warning(f"ElevenLabs' credits are unknown: {error}")
+    stop.wait(max(0.05, wait + random.uniform(-jitter, jitter)))

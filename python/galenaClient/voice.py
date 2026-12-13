@@ -1,5 +1,7 @@
 """Galena's voice: a line of text becomes sound through ElevenLabs. Nothing is kept here; what is worth keeping is saved
 on purpose, in the phrase bank."""
+import dataclasses
+import datetime
 import json
 import os
 import wave
@@ -67,6 +69,48 @@ def dictionaryLocators(path):
         f"and {entry!r} does not")
     locators.append({"pronunciation_dictionary_id": entry["id"], "version_id": entry["version"]})
   return locators
+
+
+@dataclasses.dataclass(frozen=True)
+class Credits:
+  used: int
+  limit: int
+  resetsAt: datetime.datetime
+
+  def percent(self):
+    return 100.0 * self.used / self.limit
+
+
+def creditField(answer, name):
+  if not isinstance(answer, dict) or name not in answer:
+    raise VoiceError(f"ElevenLabs' subscription answer has no {name}")
+  value = answer[name]
+  if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    raise VoiceError(f"ElevenLabs' subscription answer's {name} is {value!r}, not a count")
+  return value
+
+
+def readCredits(transport=None):
+  """The month's ElevenLabs credits: how many are used, of how many, and when they start over."""
+  session = requests.Session()
+  if transport is not None:
+    session.mount(apiURL, transport)
+  try:
+    response = session.get(f"{apiURL}/v1/user/subscription", headers={"xi-api-key": readSecret(secretPath)["apiKey"]},
+      timeout=requestTimeoutSeconds)
+  except requests.RequestException as error:
+    raise VoiceError(f"ElevenLabs could not be reached: {error}") from error
+  if response.status_code != 200:
+    raise VoiceError(f"ElevenLabs answered {response.status_code}: {failureDetail(response)}")
+  try:
+    answer = response.json()
+  except ValueError as error:
+    raise VoiceError(f"ElevenLabs' subscription answer is not JSON: {error}") from error
+  limit = creditField(answer, "character_limit")
+  if limit == 0:
+    raise VoiceError("ElevenLabs' subscription answer has a credit limit of 0")
+  return Credits(creditField(answer, "character_count"), limit,
+    datetime.datetime.fromtimestamp(creditField(answer, "next_character_count_reset_unix"), datetime.timezone.utc))
 
 
 def writeRecording(path, sound):
