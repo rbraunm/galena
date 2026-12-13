@@ -279,7 +279,7 @@ class Body {
     if (!options.hidden) {
       ShowWindow(window, SW_SHOWNOACTIVATE);
     }
-    if (SetTimer(window, frameTimer, 16, nullptr) == 0) {
+    if (SetTimer(window, frameTimer, static_cast<UINT>(1000 / settings.framesPerSecond), nullptr) == 0) {
       throw windowsFailure("start the frame timer");
     }
     if (session) {

@@ -168,6 +168,19 @@ class UsageSettings(Folder):
     self.assertEqual(self.refusedStart("usageHoldSeconds=0\n"),
       (1, 'galena: the setting usageHoldSeconds takes a whole number from 1 to 86400, not "0"'))
 
+  def testTheFrameRateTakesOneToSixtyOnce(self):
+    for value in ("0", "61", "30.5", "fast"):
+      self.assertEqual(self.refusedStart(f"framesPerSecond={value}\n"),
+        (1, f'galena: the setting framesPerSecond takes a whole number from 1 to 60, not "{value}"'))
+    self.assertEqual(self.refusedStart("framesPerSecond=30\nframesPerSecond=60\n"),
+      (1, "galena: the settings name framesPerSecond twice"))
+
+  def testAFrameRateAloneKeepsNoSession(self):
+    running = RunningBody(self.path("place.txt"), self.writeFile("settings.txt", "framesPerSecond=30\n"))
+    self.addCleanup(running.close)
+    self.assertEqual(running.send("link"), "down")
+    self.assertEqual(running.send("button"), "hidden")
+
   def testAnUnknownOrRepeatedUsageKeyStopsTheBody(self):
     for key in ("usageColour", "usageCalmVisible"):
       self.assertEqual(self.refusedStart(f"{key}=on\n"), (1, f'galena: the settings do not know the key "{key}"'))

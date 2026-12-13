@@ -88,6 +88,7 @@ Settings readSettings(const std::filesystem::path& path) {
   }
   std::vector<SettingsEntry> sessionEntries;
   bool volumeSeen = false;
+  bool framesSeen = false;
   std::set<std::string> usageKeysSeen;
   std::istringstream lines(*text);
   std::string line;
@@ -109,6 +110,14 @@ Settings readSettings(const std::filesystem::path& path) {
       if (!readUsageSetting(settings.usage, key, value)) {
         throw std::runtime_error("the settings do not know the key \"" + key + "\"");
       }
+      continue;
+    }
+    if (key == "framesPerSecond") {
+      if (framesSeen) {
+        throw std::runtime_error("the settings name framesPerSecond twice");
+      }
+      settings.framesPerSecond = boundedNumber("the setting framesPerSecond", value, 1, 60);
+      framesSeen = true;
       continue;
     }
     if (key != "volume") {

@@ -10,6 +10,7 @@
 
 struct Settings {
   int volume = recordedVolume;
+  int framesPerSecond = 60;
   UsageSettings usage;
   std::optional<SessionSettings> session;
 };

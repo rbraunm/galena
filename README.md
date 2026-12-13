@@ -37,12 +37,13 @@ Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. 
 With a settings file that names a session, `galena.exe` keeps one Claude Code session alive. A shortcut to the
 installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes to have both at sign-in.
 
-`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume` and the
+`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume`, `framesPerSecond` and the
 `usage` keys in it, Galena is a body only; any other key makes it keep a session, and then `home` is required.
 
 | Key | Is |
 |---|---|
 | `volume` | the loudness of Galena's voice, a whole number from 0 to 200; 100, the voice as recorded, when left out. The knob writes it |
+| `framesPerSecond` | how often the body redraws, 1 to 60; 60 when left out. Windows rounds the timer to its own tick, about 15.6 ms unless something on the machine has made it finer |
 | `usageAmberAt`, `usageRedAt` | where a usage light turns amber and red, for both lights: whole numbers, amber from 1 to 99 and red above it, at most 100; 75 and 90 when left out |
 | `usageEbb` | `on` or `off`: whether an amber or red light breathes; `on` when left out |
 | `usageReducedMotion` | `system`, `on` or `off`: `on` holds the lights still; `system`, the default, follows Windows' **Show animations in Windows** |
