@@ -498,19 +498,27 @@ D2D1_POINT_2F onBezier(const std::array<D2D1_POINT_2F, 4>& points, float share) 
   return point;
 }
 
-// A soft ear: a gentle rise from the top edge to a rounded tip, then a curve down into the side. side is -1 for the
-// left ear and 1 for the right.
+// A soft ear, as in the concept: the side runs straight up into a broad round top, which eases back down into the top
+// edge. side is -1 for the left ear and 1 for the right.
 std::vector<D2D1_POINT_2F> catEar(float top, float side) {
   const auto at = [side, top](float fromEdge, float y) { return D2D1::Point2F(side * (catHalfWidth - fromEdge), top + y); };
-  const std::array<D2D1_POINT_2F, 4> rise = {at(26.0f, 1.0f), at(17.0f, -1.0f), at(9.0f, -12.0f), at(5.0f, -12.5f)};
-  const std::array<D2D1_POINT_2F, 4> fall = {at(5.0f, -12.5f), at(1.5f, -13.0f), at(0.0f, -4.0f), at(0.0f, 12.0f)};
-  constexpr int segments = 12;
-  std::vector<D2D1_POINT_2F> ear;
-  for (int index = 0; index <= segments; ++index) {
-    ear.push_back(onBezier(rise, static_cast<float>(index) / segments));
+  constexpr float tipX = 6.5f;
+  constexpr float tipY = -6.0f;
+  constexpr float tipRadius = 6.0f;
+  constexpr float endAngle = 11.0f * pi / 6.0f;
+  std::vector<D2D1_POINT_2F> ear = {at(0.0f, 12.0f)};
+  constexpr int arcSegments = 16;
+  for (int index = 0; index <= arcSegments; ++index) {
+    const float angle = pi + (endAngle - pi) * static_cast<float>(index) / arcSegments;
+    ear.push_back(at(tipX + tipRadius * std::cos(angle), tipY + tipRadius * std::sin(angle)));
   }
-  for (int index = 1; index <= segments; ++index) {
-    ear.push_back(onBezier(fall, static_cast<float>(index) / segments));
+  const D2D1_POINT_2F leaving = at(tipX + tipRadius * std::cos(endAngle), tipY + tipRadius * std::sin(endAngle));
+  const float leavingFromEdge = tipX + tipRadius * std::cos(endAngle);
+  const float leavingY = tipY + tipRadius * std::sin(endAngle);
+  const std::array<D2D1_POINT_2F, 4> ease = {leaving, at(leavingFromEdge + 3.0f, leavingY + 5.2f), at(17.0f, 0.0f), at(22.0f, 0.0f)};
+  constexpr int easeSegments = 12;
+  for (int index = 1; index <= easeSegments; ++index) {
+    ear.push_back(onBezier(ease, static_cast<float>(index) / easeSegments));
   }
   return ear;
 }
