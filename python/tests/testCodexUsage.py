@@ -171,6 +171,26 @@ class WatchedCodexUsage(unittest.TestCase):
     self.assertEqual(sent, ["pet codexSession 0", "pet codexWeek 30", "pet reset codexSession", "pet codexSession 1",
       "pet codexWeek 30"])
 
+  def testAResendSendsTheValuesAtOnce(self):
+    running = self.startBody()
+    week = codexUsage.Window(30.0, datetime.datetime.now(utc) + datetime.timedelta(days=3))
+    reading = codexUsage.CodexUsage(codexUsage.Window(12.0, None), week)
+    stop = threading.Event()
+    watcher = threading.Thread(target=codexUsage.watchCodexUsage,
+      kwargs={"read": lambda: reading, "pipe": running.pipe, "stop": stop, "poll": 60, "jitter": 0, "refresh": 60})
+    with self.assertLogs("galena.usage.codex", "INFO"):
+      watcher.start()
+      try:
+        self.assertEqual(running.within(5, "pet", "codexSession=12 codexWeek=30 voice=unknown"), "codexSession=12 codexWeek=30 voice=unknown")
+        running.send("pet codexSession unknown")
+        running.send("pet codexWeek unknown")
+        usage.resend.now()
+        self.assertEqual(running.within(2, "pet", "codexSession=12 codexWeek=30 voice=unknown"), "codexSession=12 codexWeek=30 voice=unknown")
+      finally:
+        stop.set()
+        usage.resend.now()
+        watcher.join(10)
+
   def testAFailedReadShowsUnknownAndIsLogged(self):
     running = self.startBody()
     running.send("pet codexSession 40")

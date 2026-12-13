@@ -179,7 +179,8 @@ asked anything, no session is kept, and safe mode and the empty MCP configuratio
 plugins and MCP servers from starting. The process, and anything it started, is ended once it has answered or after 60
 seconds. Week is the answer's `rate_limits.seven_day.utilization_precise`; Fable is the `rate_limits.limits` entry of
 kind `weekly_scoped` whose `scope.model.display_name` is `Fable`. Each is shown as a whole percent, rounded half up, and
-as unknown once its `resets_at` has passed. The values are sent to the body at once and again every minute.
+as unknown once its `resets_at` has passed. The values are sent to the body at once and again every minute, and every
+watcher sends its values again as soon as `restartBody` has started a body.
 
 `get_usage` is not a published interface. An answer of any other shape, a refusal, a process that ends or does not
 answer in time, `rate_limits_available` false, a missing week or a missing Fable entry each make the values unknown,

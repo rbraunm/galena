@@ -38,6 +38,36 @@ class UsageError(Exception):
   pass
 
 
+class Resend:
+  """Wakes every watcher listening to send its values to the body at once, as when the body has just started."""
+
+  def __init__(self):
+    self.lock = threading.Lock()
+    self.listeners = []
+
+  def listen(self):
+    woken = threading.Event()
+    with self.lock:
+      self.listeners.append(woken)
+    return woken
+
+  def now(self):
+    with self.lock:
+      for woken in self.listeners:
+        woken.set()
+
+
+resend = Resend()
+
+
+def waitToSend(stop, woken, seconds):
+  """Waits up to seconds, or until resend wakes the watcher; returns at once once stop is set."""
+  if stop.is_set():
+    return
+  woken.wait(seconds)
+  woken.clear()
+
+
 @dataclasses.dataclass(frozen=True)
 class Limit:
   percent: float
@@ -338,6 +368,7 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
   restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why. Each answer is
   also given to resets, when there is one, to notice a week starting over."""
   stop = stop or threading.Event()
+  woken = resend.listen()
   usage = None
   nextAsk = time.monotonic()
   backOff = poll
@@ -364,7 +395,7 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
       pass
     except body.BodyError as error:
       log.warning(f"the usage was not shown: {error}")
-    stop.wait(min(refresh, max(0.05, nextAsk - time.monotonic())))
+    waitToSend(stop, woken, min(refresh, max(0.05, nextAsk - time.monotonic())))
 
 
 def showPetReset(window, pipe=body.pipeName):
@@ -390,6 +421,7 @@ def watchVoiceCredits(resets, read=voice.readCredits, pipe=body.pipeName, stop=N
   jitter), backing off up to longestBackOff while reading fails, and sends the value every refresh seconds. Each
   reading's reset time goes to resets to notice the month starting over, which is shown on the pet."""
   stop = stop or threading.Event()
+  woken = resend.listen()
   shown = None
   nextRead = time.monotonic()
   backOff = poll
@@ -412,4 +444,4 @@ def watchVoiceCredits(resets, read=voice.readCredits, pipe=body.pipeName, stop=N
       pass
     except body.BodyError as error:
       log.warning(f"the voice credits were not shown: {error}")
-    stop.wait(min(refresh, max(0.05, nextRead - time.monotonic())))
+    waitToSend(stop, woken, min(refresh, max(0.05, nextRead - time.monotonic())))

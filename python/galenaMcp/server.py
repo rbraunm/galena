@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, deploy, speech
+from galenaClient import body, deploy, speech, usage
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
 
@@ -110,4 +110,8 @@ def restartBody() -> str:
   """Starts the body, or replaces a running one: stops it, installs the body build now on disk, starts it, and returns
   its status. Use it when the body is not running and after the body has been rebuilt. The body comes back where it
   was, in its neutral mood, with nothing queued; the Claude session it keeps carries on."""
-  return attempt(lambda: deploy.restartBody(deploy.buildPath, deploy.installedPath()))
+  def restart():
+    status = deploy.restartBody(deploy.buildPath, deploy.installedPath())
+    usage.resend.now()
+    return status
+  return attempt(restart)

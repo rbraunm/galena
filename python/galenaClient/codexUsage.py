@@ -191,6 +191,7 @@ def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=N
   restarted body has them and the body's hold does not lapse. Each reading is logged when its values change and given
   to resets to notice a window starting over; a new session is shown on the pet."""
   stop = stop or threading.Event()
+  woken = usage.resend.listen()
   codex = None
   nextRead = time.monotonic()
   backOff = poll
@@ -218,4 +219,4 @@ def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=N
       pass
     except body.BodyError as error:
       log.warning(f"the Codex usage was not shown: {error}")
-    stop.wait(min(refresh, max(0.05, nextRead - time.monotonic())))
+    usage.waitToSend(stop, woken, min(refresh, max(0.05, nextRead - time.monotonic())))
