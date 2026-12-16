@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, deploy, speech, usage
+from galenaClient import body, deploy, history, speech, usage
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
 
@@ -84,6 +84,21 @@ def forgetPhrase(name: str) -> dict:
     bank.forget(name)
     return bank.phrases()
   return attempt(forget)
+
+
+@server.tool()
+def listLines(count: int = 10) -> list:
+  """The lines ElevenLabs made most recently (said with say, or made for a phrase), newest first: each one's lineID,
+  when it was made (UTC) and its words with the delivery tag. count is from 1 to 100."""
+  return attempt(lambda: history.recentLines(count))
+
+
+@server.tool()
+def writeLine(lineID: str, path: str) -> dict:
+  """Writes a line ElevenLabs made earlier (a lineID from listLines) to a new .wav or .mp3 file at an absolute path,
+  the take as it was first heard, without making it again or spending credits. Returns its path, length in seconds and
+  words. It never replaces a file that is already there."""
+  return attempt(lambda: history.writeLine(lineID, path))
 
 
 @server.tool()

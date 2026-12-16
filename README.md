@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -24,6 +24,8 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `listPhrases()` | every saved phrase, with the words and mood it was made from |
 | `savePhrase(name, text, mood)` | makes a short phrase or sound (at most 60 characters) and saves it under a name, replacing one already there |
 | `forgetPhrase(name)` | removes a saved phrase and its recording |
+| `listLines(count)` | the lines ElevenLabs made most recently, newest first, with each one's id, time and words |
+| `writeLine(lineID, path)` | writes a line ElevenLabs made earlier to a new `.wav` or `.mp3` file (`.mp3` needs `ffmpeg`), as it was first heard and without spending credits |
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
