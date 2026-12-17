@@ -293,7 +293,7 @@ class QuestionRender(unittest.TestCase):
     return Picture(path)
 
   def testAWaitingQuestionPutsALetterInTheSlotOnTheHead(self):
-    onTheLetter = (round(238 * 0.6), round((30 + 56) * 0.6))
+    onTheLetter = (round(238 * 0.6), round((40 + 56) * 0.6))
     self.assertEqual(self.render("--question").pixel(*onTheLetter), (255, 253, 246, 255))
     self.assertEqual(self.render().pixel(*onTheLetter)[3], 0)
 
