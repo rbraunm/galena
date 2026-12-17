@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), and installing a build (`deploy.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), questions to the owner (`question.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -24,9 +24,14 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `listPhrases()` | every saved phrase, with the words and mood it was made from |
 | `savePhrase(name, text, mood)` | makes a short phrase or sound (at most 60 characters) and saves it under a name, replacing one already there |
 | `forgetPhrase(name)` | removes a saved phrase and its recording |
+| `listLines(count)` | the lines ElevenLabs made most recently, newest first, with each one's id, time and words |
+| `writeLine(lineID, path)` | writes a line ElevenLabs made earlier to a new `.wav` or `.mp3` file (`.mp3` needs `ffmpeg`), as it was first heard and without spending credits |
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
+| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
+| `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
+| `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
 | `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
 
@@ -34,13 +39,20 @@ Moods: neutral, pleased, amused, dry, curious, worried, sorry, excited, sleepy. 
 
 ## The session Galena keeps
 
-With a settings file, `galena.exe` keeps one Claude Code session alive. A shortcut to the installed `galena.exe` in the
-Startup folder (`shell:startup`) is all it takes to have both at sign-in.
+With a settings file that names a session, `galena.exe` keeps one Claude Code session alive. A shortcut to the
+installed `galena.exe` in the Startup folder (`shell:startup`) is all it takes to have both at sign-in.
 
-`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, Galena is a body only.
+`%LOCALAPPDATA%\galena\settings.txt` holds one `key=value` per line. Without the file, or with only `volume`, `framesPerSecond` and the
+`usage` keys in it, Galena is a body only; any other key makes it keep a session, and then `home` is required.
 
 | Key | Is |
 |---|---|
+| `volume` | the loudness of Galena's voice, a whole number from 0 to 200; 100, the voice as recorded, when left out. The knob writes it |
+| `framesPerSecond` | the most frames the body draws in a second, 1 to 1000; 60 when left out. Frames are presented on the monitor's refresh, so the refresh rate is the most it reaches |
+| `usageAmberAt`, `usageRedAt` | where a usage light turns amber and red, for both lights: whole numbers, amber from 1 to 99 and red above it, at most 100; 75 and 90 when left out |
+| `usageEbb` | `on` or `off`: whether an amber or red light breathes; `on` when left out |
+| `usageReducedMotion` | `system`, `on` or `off`: `on` holds the lights still; `system`, the default, follows Windows' **Show animations in Windows** |
+| `usageHoldSeconds` | how long each usage value sent to the body holds before it becomes unknown, 1 to 86400; 600 when left out |
 | `home` | the folder the session runs in; required |
 | `claude` | the `claude.exe` to run; found on the PATH when left out |
 | `name` | the session's name in claude.ai/code; `Galena` when left out |
@@ -87,10 +99,23 @@ long as it is speaking.
 - **Closing the body leaves the session running.** `restartBody` and the `quit` command close only the body, and the
   next body picks the running server up. A server that had not yet registered, left waiting on its first start, is
   stopped instead and started afresh. **Quit Galena** on the menu, and the `shutdown` command, stop the server too.
-- **The lines Galena says by itself** (signed out, given up; it wakes to say them) are recordings in `lines` under `state`, made once with
-  `python -m galenaClient recordLines`, so the body needs neither Python nor ElevenLabs when it speaks them.
+- **The lines Galena says by itself** (signed out, given up; it wakes to say them), and its lines about usage (voice
+  credits low, out or back; Claude's week, Fable's week and Codex low, out or reset), are recordings in `lines` under `state`,
+  made once ahead of need with `python -m galenaClient recordLines`, so speaking them needs neither Python nor
+  ElevenLabs credits.
 - **The log** is `logs\galena-<date>.log` under `state`, kept for 90 days. `logs\serverError.log` holds what the last
   hidden server wrote to its error output.
+
+## Transcript archive
+
+While Galena's tools run they keep a long-term archive of every Claude Code transcript on this machine, since Claude
+Code deletes old transcripts and can rewrite a long one shorter. Each minute they look at every JSONL file under
+`~\.claude\projects` and append its new lines to a gzip file of its own at the same path under
+`%LOCALAPPDATA%\galena\transcripts`, as a new gzip member; `index.json` there records how far each was read. A transcript
+that grew is read on from there; one that shrank or changed at its start is read whole, and only lines not already
+archived, known by their `uuid` or else by their content, are added. A line still being written waits for its newline.
+Nothing in the archive is ever removed, and a transcript deleted from Claude Code stays in it. `logs\archive.log`
+under `%LOCALAPPDATA%\galena` records each pass that added lines. The archive files read as ordinary gzip.
 
 ## Reloading
 
@@ -119,16 +144,145 @@ $cmake = "$visualStudio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\c
 right-click it for its menu. Clicks pass through the empty space around it, and it never takes the foreground. One body
 answers on a pipe; a second one started on the same pipe says so and exits.
 
+It draws each frame on the GPU (Direct2D into a swap chain that DirectComposition shows with its transparency) and
+presents it on the monitor's refresh, at most `framesPerSecond` times a second. Under the picture the window is
+layered with an all but invisible mask of what the last frame drew, read back from it, so Windows hit-tests it pixel
+by pixel: the pointer is caught where Galena is drawn and passes through everywhere else. A hidden body draws nothing;
+`--render` draws in software.
+
+### Questions
+
+A client asks the owner something with `ask`, only when it must be kept out of chat: secured input such as a
+secret, or something secured to show them. Feedback, choices and settings are asked in chat. A letter comes sideways
+out of a slot cut just inside the top of Galena's face, flap to the left and sealed in blue, clear of the bird's perch,
+and nothing opens until it is clicked. The click opens the question's window
+beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
+dark theme Windows uses for apps, as it was when the window opened. It is the one window the
+body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
+the body, so when it closes the keyboard goes back to the window the person was in.
+
+- **Fields** are typed (`text`), typed hidden (`secret`) or picked from a list (`pick`). The choice buttons stay off
+  until every required field has an answer. **Not now**, or closing the window, answers cancelled.
+- **A secret never comes back to the session.** A question with a secret field offers one choice; its answer is
+  written to OpenBao at `secretPath`, every answered field by its name plus `secretNotes` (an expiry date, a comment),
+  and `ask` returns only where it went and which fields were secret. An entry already at that path is refused before
+  the question goes up unless `replaceSecret`. The body clears what was typed in a secret field when the window closes,
+  and hands its answer over once.
+- **One question is up at a time.** `ask` waits up to `waitSeconds` (at most 1500); a question not answered by then
+  stays up, `awaitAnswer` waits again and `withdrawQuestion` takes it down. A body that restarts drops its question. A
+  secret answered to a question the current tools did not ask (they were reloaded in between) is dropped, since where
+  it should go is not known.
+
+### Volume knob
+
+A small knob on the side of the head sets the loudness of Galena's voice alone, apart from the system's volume and
+every other program's. Drag it up to turn it up and down to turn it down (one step a pixel), or turn the mouse wheel
+over it (five steps a notch; Windows passes the wheel to a window it does not focus only while **Scroll inactive
+windows when hovering over them** is on). Its pointer is straight up at 100 and turns 135 degrees either way to 0 and
+200; while the pointer is over the knob, while it turns and for a moment after, the number shows beside it.
+
+The volume is kept as `volume` in the settings file, written when a turn ends. 100 plays the recording unchanged; the
+gain is the square of the share of 100 (50 is a quarter of the amplitude, 12 dB down; 0 is silence; 200 is four
+times, 12 dB up). Recordings already peak close to full scale, so above 100 a limiter holds every sample under it: the
+gain dips over the 2 ms before a peak to what the peak allows and comes back over 80 ms, so a boosted line is louder
+and more even rather than clipped. A turn while a line is playing is heard within a fifth of a second.
+
+### Usage lights
+
+Two small LEDs on the side panel, above the knob, show how much of the Claude plan's weekly limits is spent: **Week**
+(all models) on top, **Fable** (the Fable model's own weekly limit) below it. A light is either lit, its dot and glow
+together, or not shown at all. Below `usageAmberAt` (75%) it shows blue, and only while pointed at or pinned; from there
+it lights amber on its own, and from `usageRedAt` (90%) red. While either is amber or red both are lit, each in its own
+colour, so their places tell them apart. An amber or red light breathes on its own value, gently and a
+little deeper and faster as its week fills, though never below half its brightness and never changing its colour. The
+lights hold still at their mean brightness under reduced motion, with `usageEbb=off`, and while Galena is dormant. A
+value that is not known is never taken as zero: its light shows nothing at rest.
+
+Pointing at the side panel above the knob lights both and shows `Week n%` and `Fable n%` beside them (`n/a`, with a
+hollow ring for the light, when a value is not known); the words show only while the pointer is there, in every state,
+and they and any light shown only for the pointer fade 300 ms after it leaves. A click there pins the lights: they stay
+showing and lit, a faint ring around each
+marks them pinned, and their words take a darker edge while pointed at. A second click unpins them. A press that moves
+past Windows' drag threshold moves the body as anywhere else, and is not a click.
+
+The body does not find the usage itself; a client sends each value with the `usage` command, and a value not sent
+again within `usageHoldSeconds` becomes unknown, so a client that has stopped leaves no stale number. The usage is not
+kept in the settings file.
+
+**Where it comes from.** While Galena's tools run they ask `claude.exe` for it: every 5 minutes, give or take 30
+seconds, they start `claude.exe -p --input-format stream-json --output-format stream-json --verbose
+--no-session-persistence --safe-mode --strict-mcp-config --tools ""` in an empty folder of Galena's,
+`%LOCALAPPDATA%\galena\usage`, hidden, with the environment of a fresh sign-in, and send it two control requests,
+`initialize` and `get_usage`. `claude.exe` answers with its own sign-in, so Galena never handles a token; no model is
+asked anything, no session is kept, and safe mode and the empty MCP configuration keep the owner's hooks, skills,
+plugins and MCP servers from starting. The process, and anything it started, is ended once it has answered or after 60
+seconds. Week is the answer's `rate_limits.seven_day.utilization_precise`; Fable is the `rate_limits.limits` entry of
+kind `weekly_scoped` whose `scope.model.display_name` is `Fable`. Each is shown as a whole percent, rounded half up, and
+as unknown once its `resets_at` has passed. The values are sent to the body at once and again every minute, and every
+watcher sends its values again as soon as `restartBody` has started a body.
+
+`get_usage` is not a published interface. An answer of any other shape, a refusal, a process that ends or does not
+answer in time, `rate_limits_available` false, a missing week or a missing Fable entry each make the values unknown,
+never a guess; the reason goes to `logs\usage.log` under `%LOCALAPPDATA%\galena` (kept 90 days), and failed asks back
+off, doubling up to 30 minutes. `python -m galenaClient readUsage` asks once and prints what the lights would show.
+
+**Codex.** The tools also read the Codex plan's usage every 5 minutes, give or take 30 seconds: they start `codex.exe
+app-server` hidden in `%LOCALAPPDATA%\galena\usage\codex` with the environment of a fresh sign-in and send it
+`initialize`, `initialized` and `account/rateLimits/read` over its JSON-RPC. Codex answers with its own sign-in; no
+model is asked anything. The session is the window 300 minutes long and the week the one 10080 minutes long, whichever
+slot each is in; a window with no reset time has not begun. The request is marked experimental, so an answer of any
+other shape is an error, logged to `logs\usage.log`, and failed reads back off as above. The values go to the body's
+cat (see **Pets**) at once and again every minute. `python -m galenaClient readCodexUsage` reads it once and prints it.
+
+**Resets.** The tools also notice a window starting over: Claude's week, Fable's week, Codex's session and week, and
+ElevenLabs' monthly credits, read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
+an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
+when it was noticed if it ended early, logged to `logs\usage.log`, and kept with each window's next reset time in
+`%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read. A new
+Codex session and a new month of credits are told to the pets with `pet reset`; the other resets show nothing yet.
+
+### Pets
+
+Two pets show the other plans Galena runs on. Each shows only while a client has sent it a value, and like the usage
+lights takes its values with a command (`pet`), holds each for `usageHoldSeconds`, and keeps none in the settings. Their
+amber and red start at `usageAmberAt` and `usageRedAt`.
+
+**The cat** sits by Galena's front right foot and shows Codex. Its antenna droops with the session used: straight up
+when the session is fresh, bent over at half, hanging to the floor when it is spent, and then the cat is asleep. The
+antenna's tip is a light for the week, blue, amber or red, breathing as the usage lights do; a hollow tip when the week
+is not known. Its mouth is a dark lip over a line of light, wrapped into the left edge as Galena's is. Pointing at the
+cat shows `Session n% · Week n%`. When a new session starts the cat gets the zoomies: it runs under Galena and back.
+
+**The bird** is a cassette with tape-loop wings and a pencil beak, perched on Galena's head; it shows ElevenLabs'
+credits. Its reels hold the month's credits as tape, unused on the left and used on the right. While Galena speaks it
+hovers and its reels turn; running low it wobbles; out of credits it has landed with its tape gone slack. A new month
+rewinds the tape. Pointing at it shows `Voice n%`.
+
+While Galena is dormant both are still: the cat sleeps and the bird stays perched.
+
+The tools send them their values: the cat's from the Codex read above, the bird's from `/v1/user/subscription`, as the
+whole percent of the month's credits used, 100 only once none are left. The canvas has room above the head so the bird
+can hover while Galena hops.
+
+### Options
+
 | Option | Does |
 |---|---|
 | `--scale <0.2-3>` | size; 0.6 by default, times the display's scaling |
 | `--pipe <name>` | the pipe to answer on; `galena` by default |
 | `--place <file>` | where the body keeps its place on the desktop; `%LOCALAPPDATA%\galena\place.txt` by default. A place off every screen gives way to the bottom right |
-| `--settings <file>` | the session's settings; `%LOCALAPPDATA%\galena\settings.txt` by default |
+| `--settings <file>` | the session's settings; `%LOCALAPPDATA%\galena\settings.txt` by default. With `--render`, the usage keys it holds shape the picture |
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the letter of a waiting question, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
+| `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
+
+A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
+shows it in a message box as well.
+
+Lines play on the default audio output. When that changes in the middle of a line, or the device goes away, the line
+moves to the new default and carries on from where it was.
 
 ### Commands
 
@@ -142,10 +296,21 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
 | `press` | `ok` | presses the power button, as a click on it does |
+| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>...` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices |
+| `question` | `ok <none, waiting, open, cancelled, or answered choice=<words> field=<name>,<kind>,<value>...>` | where the question is; an answer, or cancelled, is handed over once and then the question is gone |
+| `open` | `ok` | opens the waiting question, as a click on it does |
+| `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken |
 | `mood <name>` | `ok` | sets the resting mood |
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
 | `stop` | `ok` | cuts off the line and drops the queue |
+| `volume` | `ok <0-200>` | the voice's volume, as the knob shows it |
+| `volume <0-200>` | `ok` | turns the knob to that volume and keeps it in the settings file |
+| `usage` | `ok week=<0-100 or unknown> fable=<0-100 or unknown>` | the plan's weekly usage, as the usage lights show it |
+| `usage <week or fable> <0-100 or unknown>` | `ok` | sets one usage light, for `usageHoldSeconds`; it is not kept |
+| `pet` | `ok codexSession=<0-100 or unknown> codexWeek=<...> voice=<...>` | the percents used the pets show |
+| `pet <codexSession, codexWeek or voice> <0-100 or unknown>` | `ok` | sets one pet value, for `usageHoldSeconds`; it is not kept |
+| `pet reset <codexSession or voice>` | `ok` | a window started over: the cat runs, or the bird rewinds from the value it showed (from full when it showed none); nothing while Galena is dormant |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

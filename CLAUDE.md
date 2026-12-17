@@ -8,10 +8,10 @@ these are the rules particular to this repo.
 - C++ follows the same style as everything else: 2-space indentation, types in PascalCase, everything else drinkingCamelCaseWithABBR. Names the Windows API imposes stay as it requires.
 - The body is the authority on moods and gestures (`pose.cpp`). Nothing else keeps a list to check against; a client asks the body (`vocabulary`). The tool descriptions name them for the model, and a test holds those to the body's answer.
 - A command the body does not know, or an argument outside its vocabulary, is answered with `error`. It never guesses.
-- The body never takes the foreground or the keyboard.
+- The body never takes the foreground or the keyboard. Only a window the person opens with a click on Galena (a terminal, a question) does.
 - The body keeps the Claude session (`session.cpp`) and is the only thing that starts it. The session gets the environment of a fresh sign-in, never the body's own, which may have come from another Claude Code session.
 - Galena does not answer Claude Code's questions for the person. A folder's trust is theirs to give, in a terminal they opened.
-- No window opens by itself. Whatever needs the person at a terminal waits behind the power button until they press it; only `--diagnostic` shows a terminal unasked.
+- No window opens by itself. Whatever needs the person at a terminal waits behind the power button until they press it; only `--diagnostic` shows a terminal unasked. A question waits as a letter in the slot on Galena's head until they click it.
 - A terminal Galena opens is hosted by `conhost.exe` directly, never left to Windows' default terminal: a Windows Terminal tab opened by handoff does not pass typing to a program reading raw keys.
 - With no session Galena is dormant: nothing about it moves or looks around as if someone were there.
 - The light is the session keeper's word alone; no command sets it.
@@ -23,12 +23,16 @@ these are the rules particular to this repo.
 - Expected tool failures raise `ToolError` with the reason.
 - `galenaMcp/front.py` keeps Claude Code's connection and stays small, so it rarely changes; tools live in the worker (`server.py`) and reach a running session through `reloadGalena`. A change to the front itself needs the server reconnected.
 - Secrets come from OpenBao, never from tool arguments, environment variables, or the repo.
+- A secret typed into a question goes to OpenBao and never comes back to the session.
 
 ## Voice
 - Every new line costs ElevenLabs credits, and its text leaves this machine. Tests never reach ElevenLabs; the network is stood in for.
 - A check that can fail before a line is recorded runs before it.
 - Nothing is kept by accident. A new line is said once and its recording removed; only `savePhrase` adds to the phrase bank, and only short phrases. There is no cache keyed on what was said.
 - Which phrases a machine has saved is its own tuning. The repo ships none.
+- How a machine says a name is its own tuning too. `%LOCALAPPDATA%\galena\voice.json` names the ElevenLabs
+  pronunciation dictionaries every line is spoken with, at most three. The repo ships none and a clone speaks
+  without any; a dictionary id is not a secret and does not belong in OpenBao.
 
 ## Tests
 - Tests start the real `galena.exe` with `--hidden --silent`, each on a pipe of its own and with its own `--settings`, so they show nothing, play nothing, and leave a running Galena and its session alone. `runningBody.testOptions` gives those options.

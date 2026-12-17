@@ -33,13 +33,16 @@ def sendCommand(line, pipe=pipeName):
   if "\n" in line or "\r" in line:
     raise BodyError("a command is one line")
   with connect(pipe) as connection:
-    connection.write(line.encode("utf-8") + b"\n")
-    reply = bytearray()
-    while not reply.endswith(b"\n"):
-      chunk = connection.read(4096)
-      if not chunk:
-        raise BodyError("Galena's body closed the pipe without answering")
-      reply += chunk
+    try:
+      connection.write(line.encode("utf-8") + b"\n")
+      reply = bytearray()
+      while not reply.endswith(b"\n"):
+        chunk = connection.read(4096)
+        if not chunk:
+          raise BodyError("Galena's body closed the pipe without answering")
+        reply += chunk
+    except OSError as error:
+      raise BodyError(f"Galena's body went away during the command: {error}") from error
   answer = reply[:-1].decode("utf-8")
   if answer == "ok":
     return ""

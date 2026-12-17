@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -9,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -19,16 +21,22 @@
 #include "journal.h"
 #include "place.h"
 #include "pose.h"
+#include "question.h"
+#include "screen.h"
 #include "session.h"
+#include "settings.h"
 #include "speech.h"
 #include "surface.h"
 #include "text.h"
 
 namespace {
 
-constexpr UINT_PTR frameTimer = 1;
 constexpr UINT quitMenuItem = 1;
 constexpr UINT loginMenuItem = 2;
+constexpr int volumePerWheelNotch = 5;
+constexpr float volumePerDragPixel = 1.0f;
+constexpr float knobLingerSeconds = 1.2f;
+constexpr float usagePillFadeSeconds = 0.3f;
 const wchar_t* const windowClassName = L"galenaBody";
 
 struct Options {
@@ -44,8 +52,20 @@ struct Options {
   std::string renderLink = "ready";
   bool renderAsleep = false;
   bool renderButton = false;
+  bool renderQuestion = false;
   float renderLevel = 0.0f;
   float renderSeconds = 0.0f;
+  int volume = recordedVolume;
+  bool renderTurning = false;
+  UsageValues renderUsage;
+  bool renderHover = false;
+  bool renderPinned = false;
+  PetValues renderPets;
+  bool renderPetHover = false;
+  std::optional<float> renderZoomies;
+  std::optional<float> renderRewind;
+  std::wstring mixPath;
+  std::wstring mixInto;
 };
 
 float numberOption(const std::wstring& name, const std::wstring& value, float lowest, float highest) {
@@ -62,12 +82,25 @@ float numberOption(const std::wstring& name, const std::wstring& value, float lo
   return number;
 }
 
-Options parseOptions() {
+std::vector<std::wstring> commandLine() {
   int count = 0;
-  LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
-  if (arguments == nullptr) {
+  LPWSTR* words = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (words == nullptr) {
     throw windowsFailure("read the command line");
   }
+  std::vector<std::wstring> arguments(words, words + count);
+  LocalFree(words);
+  return arguments;
+}
+
+// A run that shows no window (hidden, or writing a picture or a recording) reports a failure on its error output only.
+bool showsFailures(const std::vector<std::wstring>& arguments) {
+  return std::none_of(arguments.begin(), arguments.end(),
+    [](const std::wstring& word) { return word == L"--hidden" || word == L"--render" || word == L"--mix"; });
+}
+
+Options parseOptions(const std::vector<std::wstring>& arguments) {
+  const int count = static_cast<int>(arguments.size());
   Options options;
   for (int index = 1; index < count; ++index) {
     const std::wstring name = arguments[index];
@@ -89,6 +122,26 @@ Options parseOptions() {
     }
     if (name == L"--button") {
       options.renderButton = true;
+      continue;
+    }
+    if (name == L"--question") {
+      options.renderQuestion = true;
+      continue;
+    }
+    if (name == L"--turning") {
+      options.renderTurning = true;
+      continue;
+    }
+    if (name == L"--hover") {
+      options.renderHover = true;
+      continue;
+    }
+    if (name == L"--pinned") {
+      options.renderPinned = true;
+      continue;
+    }
+    if (name == L"--petHover") {
+      options.renderPetHover = true;
       continue;
     }
     if (index + 1 >= count) {
@@ -113,11 +166,30 @@ Options parseOptions() {
       options.renderLevel = numberOption(name, value, 0.0f, 1.0f);
     } else if (name == L"--seconds") {
       options.renderSeconds = numberOption(name, value, 0.0f, 86400.0f);
+    } else if (name == L"--volume") {
+      options.volume = volumeNumber("--volume", narrow(value));
+    } else if (name == L"--usageWeek") {
+      options.renderUsage[usageIndex("week")] = usageValue("--usageWeek", narrow(value));
+    } else if (name == L"--usageFable") {
+      options.renderUsage[usageIndex("fable")] = usageValue("--usageFable", narrow(value));
+    } else if (name == L"--petSession") {
+      options.renderPets[petValueIndex("codexSession")] = usageValue("--petSession", narrow(value));
+    } else if (name == L"--petWeek") {
+      options.renderPets[petValueIndex("codexWeek")] = usageValue("--petWeek", narrow(value));
+    } else if (name == L"--petVoice") {
+      options.renderPets[petValueIndex("voice")] = usageValue("--petVoice", narrow(value));
+    } else if (name == L"--zoomies") {
+      options.renderZoomies = numberOption(name, value, 0.0f, zoomiesSeconds);
+    } else if (name == L"--rewind") {
+      options.renderRewind = numberOption(name, value, 0.0f, rewindSeconds);
+    } else if (name == L"--mix") {
+      options.mixPath = value;
+    } else if (name == L"--into") {
+      options.mixInto = value;
     } else {
       throw std::runtime_error("unknown option: " + narrow(name));
     }
   }
-  LocalFree(arguments);
   return options;
 }
 
@@ -158,18 +230,28 @@ int pixels(float canvasLength, float scale) {
   return static_cast<int>(std::lround(canvasLength * scale));
 }
 
+struct UsageReading {
+  std::optional<int> percent;
+  std::chrono::steady_clock::time_point setAt;
+  float phase = 0.0f;
+};
+
 class Body {
  public:
   Body(const Options& chosen, HINSTANCE instance)
     : options(chosen), pixelScale(chosen.scale * static_cast<float>(GetDpiForSystem()) / 96.0f),
-      width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)), surface(width, height),
-      restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood), player(chosen.silent) {
+      width(pixels(canvasWidth, pixelScale)), height(pixels(canvasHeight, pixelScale)),
+      restingMood(&requireMood("neutral")), link(&requireLink("down")), animator(*restingMood),
+      player(chosen.silent, recordedVolume) {
     if (options.placePath.empty()) {
       options.placePath = (localFolder() / L"place.txt").wstring();
     }
     if (options.settingsPath.empty()) {
       options.settingsPath = (localFolder() / L"settings.txt").wstring();
     }
+    settings = readSettings(options.settingsPath);
+    volume = settings.volume;
+    player.setVolume(volume);
     WNDCLASSEXW windowClass{};
     windowClass.cbSize = sizeof(windowClass);
     windowClass.lpfnWndProc = route;
@@ -192,34 +274,81 @@ class Body {
   }
 
   int run() {
-    const std::optional<SessionSettings> settings = readSessionSettings(options.settingsPath);
-    if (options.diagnostic && !settings) {
-      throw std::runtime_error("there is no session to show: " + narrow(options.settingsPath) + " does not exist");
+    const std::optional<SessionSettings>& session = settings.session;
+    if (options.diagnostic && !session) {
+      throw std::runtime_error("there is no session to show: " + narrow(options.settingsPath) + " names no session");
     }
     const HANDLE pipe = createCommandPipe(options.pipeName);
     std::thread(serveCommands, pipe, window).detach();
+    if (!options.hidden) {
+      screen.emplace(window, width, height);
+    }
     lastTick = std::chrono::steady_clock::now();
     tick();
     if (!options.hidden) {
       ShowWindow(window, SW_SHOWNOACTIVATE);
     }
-    if (SetTimer(window, frameTimer, 16, nullptr) == 0) {
-      throw windowsFailure("start the frame timer");
+    if (session) {
+      journal.emplace(session->state / L"logs");
+      journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(session->home.wstring()));
+      keeper = std::make_unique<SessionKeeper>(*session, options.diagnostic, window, *journal);
     }
-    if (settings) {
-      journal.emplace(settings->state / L"logs");
-      journal->write("INFO", "Galena started; it keeps the Claude session in " + narrow(settings->home.wstring()));
-      keeper = std::make_unique<SessionKeeper>(*settings, options.diagnostic, window, *journal);
-    }
-    MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-      TranslateMessage(&message);
-      DispatchMessageW(&message);
-    }
-    return exitCode;
+    return pace();
   }
 
  private:
+  // Frames are drawn when the swap chain will take one, which is on the monitor's refresh, and no sooner than
+  // framesPerSecond allows; a hidden body has no swap chain and keeps time by the timer alone. Messages are handled as
+  // they come.
+  int pace() {
+    const HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+    if (timer == nullptr) {
+      throw windowsFailure("create the frame timer");
+    }
+    const auto interval = std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(1.0 / settings.framesPerSecond));
+    auto due = std::chrono::steady_clock::now() + interval;
+    for (;;) {
+      const auto now = std::chrono::steady_clock::now();
+      HANDLE awaited = nullptr;
+      if (now < due) {
+        LARGE_INTEGER relative{};
+        relative.QuadPart = -std::max<long long>(1, std::chrono::duration_cast<std::chrono::nanoseconds>(due - now).count() / 100);
+        if (!SetWaitableTimer(timer, &relative, 0, nullptr, nullptr, FALSE)) {
+          throw windowsFailure("set the frame timer");
+        }
+        awaited = timer;
+      } else if (screen) {
+        awaited = screen->frameReady();
+      }
+      const DWORD count = awaited == nullptr ? 0 : 1;
+      const DWORD woke = MsgWaitForMultipleObjectsEx(count, &awaited, count == 0 ? 0 : INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+      if (woke == WAIT_FAILED) {
+        throw windowsFailure("wait for the next frame");
+      }
+      const bool frameDue = count == 0 ? woke == WAIT_TIMEOUT : woke == WAIT_OBJECT_0 && awaited != timer;
+      if (frameDue) {
+        tick();
+        due += interval;
+        if (due < lastTick) {
+          due = lastTick;
+        }
+      }
+      MSG message{};
+      while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+          CloseHandle(timer);
+          return exitCode;
+        }
+        if (questionWindow && IsDialogMessageW(questionWindow->handle(), &message)) {
+          continue;
+        }
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+      }
+    }
+  }
+
   struct Utterance {
     Recording recording;
     const MoodPose* mood;
@@ -254,46 +383,119 @@ class Body {
       case buttonMessage:
         wantsPress = wParam != 0;
         return 0;
+      case questionMessage:
+        if (questionWindow) {
+          questionOutcome = questionWindow->takeOutcome();
+          questionWindow.reset();
+          question.reset();
+          note(questionOutcome == "cancelled" ? "the question was put off" : "the question was answered");
+        }
+        return 0;
       case lineMessage: {
         const std::unique_ptr<std::wstring> recording(reinterpret_cast<std::wstring*>(lParam));
         sayRecordedLine(*recording);
         return 0;
       }
-      case WM_TIMER:
-        tick();
-        return 0;
       case WM_LBUTTONDOWN: {
-        if (onPowerButton(lParam)) {
-          pressing = true;
-          SetCapture(target);
-          return 0;
-        }
         POINT cursor{};
         GetCursorPos(&cursor);
-        grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
-        dragging = true;
+        if (onPowerButton(lParam)) {
+          pressing = true;
+        } else if (onQuestionLetter(lParam)) {
+          pressingQuestion = true;
+        } else if (onKnob(lParam)) {
+          turning = true;
+          turnStartY = cursor.y;
+          turnStartVolume = volume;
+        } else {
+          grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
+          dragging = true;
+          pressStart = cursor;
+          draggedPastThreshold = !onUsage(lParam);
+        }
         SetCapture(target);
         return 0;
       }
-      case WM_MOUSEMOVE:
-        if (dragging) {
-          POINT cursor{};
-          GetCursorPos(&cursor);
+      case WM_MOUSEMOVE: {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (dragging && !draggedPastThreshold) {
+          draggedPastThreshold = std::abs(cursor.x - pressStart.x) > GetSystemMetrics(SM_CXDRAG)
+            || std::abs(cursor.y - pressStart.y) > GetSystemMetrics(SM_CYDRAG);
+        }
+        if (dragging && draggedPastThreshold) {
           position = POINT{cursor.x - grabOffset.x, cursor.y - grabOffset.y};
         }
+        if (turning) {
+          const float turned = static_cast<float>(turnStartY - cursor.y) * volumePerDragPixel;
+          setVolume(std::clamp(turnStartVolume + static_cast<int>(std::lround(turned)), 0, loudestVolume));
+        }
+        if (!watchingLeave) {
+          TRACKMOUSEEVENT leave{sizeof(leave), TME_LEAVE, target, 0};
+          watchingLeave = TrackMouseEvent(&leave) != 0;
+        }
+        overKnob = onKnob(lParam);
+        overUsage = !overKnob && onUsage(lParam);
+        overCodexPet = onCodexPet(shownFrame, pixelScale, clientPoint(lParam));
+        overVoicePet = onVoicePet(shownFrame, pixelScale, clientPoint(lParam));
         return 0;
+      }
+      case WM_MOUSELEAVE:
+        watchingLeave = false;
+        overKnob = false;
+        overUsage = false;
+        overCodexPet = false;
+        overVoicePet = false;
+        return 0;
+      case WM_MOUSEWHEEL: {
+        const POINT onDesktop{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        if (!onKnob(MAKELPARAM(onDesktop.x - position.x, onDesktop.y - position.y))) {
+          return DefWindowProcW(target, message, wParam, lParam);
+        }
+        wheelTurn += GET_WHEEL_DELTA_WPARAM(wParam);
+        const int notches = wheelTurn / WHEEL_DELTA;
+        wheelTurn -= notches * WHEEL_DELTA;
+        if (notches != 0) {
+          setVolume(std::clamp(volume + notches * volumePerWheelNotch, 0, loudestVolume));
+          keepTurnedVolume();
+        }
+        return 0;
+      }
+      case WM_SETCURSOR: {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        if (LOWORD(lParam) == HTCLIENT && (turning || onKnob(MAKELPARAM(cursor.x - position.x, cursor.y - position.y)))) {
+          SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
+          return TRUE;
+        }
+        return DefWindowProcW(target, message, wParam, lParam);
+      }
       case WM_LBUTTONUP:
-        if (dragging) {
+        if (dragging && !draggedPastThreshold) {
+          usagePinned = !usagePinned;
+        } else if (dragging) {
           writePlace(options.placePath, position);
         }
         if (pressing && onPowerButton(lParam)) {
           keeper->press();
         }
+        if (pressingQuestion && onQuestionLetter(lParam)) {
+          try {
+            openQuestion();
+          } catch (const std::exception& error) {
+            warn(std::string("the question's window did not open: ") + error.what());
+          }
+        }
         ReleaseCapture();
         return 0;
       case WM_CAPTURECHANGED:
+        if (turning) {
+          turning = false;
+          keepTurnedVolume();
+        }
         dragging = false;
         pressing = false;
+        pressingQuestion = false;
         return 0;
       case WM_RBUTTONUP:
         showMenu();
@@ -305,7 +507,7 @@ class Body {
         }
         return 0;
       case WM_DESTROY:
-        KillTimer(target, frameTimer);
+        questionWindow.reset();
         player.stop();
         keeper.reset();
         PostQuitMessage(0);
@@ -328,6 +530,74 @@ class Body {
     const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
     const float reach = powerButtonReach * pixelScale;
     return wantsPress && keeper && x * x + y * y <= reach * reach;
+  }
+
+  bool onQuestionLetter(LPARAM point) const {
+    return questionWaiting() && onLetter(shownFrame, pixelScale, clientPoint(point));
+  }
+
+  bool questionWaiting() const {
+    return question.has_value() && !questionWindow;
+  }
+
+  void openQuestion() {
+    questionWindow = std::make_unique<QuestionWindow>(*question, window, !options.hidden);
+    note("the question was opened");
+  }
+
+  void note(const std::string& event) {
+    if (journal) {
+      journal->write("INFO", event);
+    }
+  }
+
+  bool onKnob(LPARAM clientPoint) const {
+    const float x = static_cast<float>(static_cast<short>(LOWORD(clientPoint))) - knobAt.x;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - knobAt.y;
+    const float reach = knobReach * pixelScale;
+    return x * x + y * y <= reach * reach;
+  }
+
+  static D2D1_POINT_2F clientPoint(LPARAM point) {
+    return D2D1::Point2F(static_cast<float>(static_cast<short>(LOWORD(point))), static_cast<float>(static_cast<short>(HIWORD(point))));
+  }
+
+  bool onUsage(LPARAM point) const {
+    return !onKnob(point) && onUsagePanel(shownFrame, pixelScale, clientPoint(point));
+  }
+
+  bool awake() const {
+    return speaking || std::string_view(link->name) == "ready";
+  }
+
+  void setVolume(int next) {
+    volume = next;
+    player.setVolume(volume);
+    lastKnobChange = std::chrono::steady_clock::now();
+  }
+
+  void keepTurnedVolume() {
+    try {
+      keepVolume(options.settingsPath, volume);
+    } catch (const std::exception& error) {
+      failBody(std::string("the volume could not be kept: ") + error.what());
+    }
+  }
+
+  void warn(const std::string& reason) {
+    std::fprintf(stderr, "galena: %s\n", reason.c_str());
+    if (journal) {
+      journal->write("WARN", reason);
+    }
+  }
+
+  void failBody(const std::string& reason) {
+    std::fprintf(stderr, "galena: %s\n", reason.c_str());
+    if (journal) {
+      journal->write("ERROR", reason);
+    }
+    exitCode = 1;
+    DestroyWindow(window);
   }
 
   bool onAScreen(POINT place) const {
@@ -399,6 +669,39 @@ class Body {
       keeper->press();
       return "ok";
     }
+    if (verb == "ask") {
+      if (question || questionWindow || !questionOutcome.empty()) {
+        throw std::runtime_error("a question is already waiting or its answer has not been taken; withdraw it first");
+      }
+      question = parseQuestion(rest);
+      note("a question is waiting behind the eye");
+      return "ok";
+    }
+    if (verb == "question" && rest.empty()) {
+      if (!questionOutcome.empty()) {
+        std::string reply = "ok " + questionOutcome;
+        wipe(questionOutcome);
+        return reply;
+      }
+      return questionWindow ? "ok open" : question ? "ok waiting" : "ok none";
+    }
+    if (verb == "open" && rest.empty()) {
+      if (!questionWaiting()) {
+        throw std::runtime_error(questionWindow ? "the question is already open" : "there is no question waiting");
+      }
+      openQuestion();
+      return "ok";
+    }
+    if (verb == "withdraw" && rest.empty()) {
+      if (!question && !questionWindow && questionOutcome.empty()) {
+        throw std::runtime_error("there is no question to withdraw");
+      }
+      questionWindow.reset();
+      question.reset();
+      wipe(questionOutcome);
+      note("the question was withdrawn");
+      return "ok";
+    }
     if (verb == "mood") {
       restingMood = &requireMood(rest);
       return "ok";
@@ -424,6 +727,59 @@ class Body {
         startNextUtterance();
       }
       return "ok " + std::to_string(milliseconds);
+    }
+    if (verb == "volume") {
+      if (rest.empty()) {
+        return "ok " + std::to_string(volume);
+      }
+      const int next = volumeNumber("volume", rest);
+      keepVolume(options.settingsPath, next);
+      setVolume(next);
+      return "ok";
+    }
+    if (verb == "usage") {
+      if (rest.empty()) {
+        std::string reply = "ok";
+        for (std::size_t index = 0; index < usageLightCount; ++index) {
+          const std::optional<int>& percent = usageReadings[index].percent;
+          reply += std::string(" ") + usageNames[index] + "=" + (percent ? std::to_string(*percent) : std::string("unknown"));
+        }
+        return reply;
+      }
+      const size_t split = rest.find(' ');
+      if (split == std::string::npos) {
+        throw std::runtime_error("usage takes a light, week or fable, and its whole percent from 0 to 100 or unknown");
+      }
+      const std::string name = rest.substr(0, split);
+      UsageReading& reading = usageReadings[usageIndex(name)];
+      reading.percent = usageValue("usage " + name, rest.substr(split + 1));
+      reading.setAt = std::chrono::steady_clock::now();
+      return "ok";
+    }
+    if (verb == "pet") {
+      if (rest.empty()) {
+        std::string reply = "ok";
+        for (std::size_t index = 0; index < petValueCount; ++index) {
+          const std::optional<int>& percent = petReadings[index].percent;
+          reply += std::string(" ") + petValueNames[index] + "=" + (percent ? std::to_string(*percent) : std::string("unknown"));
+        }
+        return reply;
+      }
+      const size_t split = rest.find(' ');
+      if (split == std::string::npos) {
+        throw std::runtime_error("pet takes a value, codexSession, codexWeek or voice, and its whole percent used from 0 to 100 or "
+          "unknown, or reset and the window that started over, codexSession or voice");
+      }
+      const std::string name = rest.substr(0, split);
+      const std::string value = rest.substr(split + 1);
+      if (name == "reset") {
+        startOver(value);
+        return "ok";
+      }
+      UsageReading& reading = petReadings[petValueIndex(name)];
+      reading.percent = usageValue("pet " + name, value);
+      reading.setAt = std::chrono::steady_clock::now();
+      return "ok";
     }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
@@ -453,12 +809,103 @@ class Body {
     throw std::runtime_error("unknown command \"" + line + "\"");
   }
 
+  // A window starting over is shown only to someone there to see it: the cat runs, or the bird rewinds its tape from what
+  // it last showed.
+  void startOver(const std::string& startedWindow) {
+    const auto now = std::chrono::steady_clock::now();
+    if (startedWindow == "codexSession") {
+      if (awake()) {
+        zoomiesAt = now;
+      }
+      return;
+    }
+    if (startedWindow == "voice") {
+      if (awake()) {
+        rewindAt = now;
+        rewindFrom = petReadings[petValueIndex("voice")].percent.value_or(100);
+      }
+      return;
+    }
+    throw std::runtime_error("pet reset takes the window that started over, codexSession or voice, not \"" + startedWindow + "\"");
+  }
+
   void startNextUtterance() {
     Utterance next = std::move(queue.front());
     queue.pop_front();
     player.start(std::move(next.recording));
     animator.setMood(*next.mood);
     speaking = true;
+  }
+
+  // A value not refreshed within the hold becomes unknown, so a client that has gone leaves no stale number behind.
+  void expire(UsageReading& reading, const std::string& what, std::chrono::steady_clock::time_point now) {
+    const int holdSeconds = settings.usage.holdSeconds;
+    if (reading.percent && std::chrono::duration<float>(now - reading.setAt).count() > static_cast<float>(holdSeconds)) {
+      reading.percent.reset();
+      if (journal) {
+        journal->write("INFO", "the " + what + " was not refreshed for " + std::to_string(holdSeconds) + " seconds; it is unknown now");
+      }
+    }
+  }
+
+  float advanceEbb(UsageReading& reading, float elapsed, bool moving) {
+    const UsageSettings& chosen = settings.usage;
+    if (reading.percent && moving) {
+      const UsageEbb ebb = usageEbb(*reading.percent, chosen);
+      if (ebb.period > 0.0f) {
+        reading.phase = std::fmod(reading.phase + elapsed / ebb.period, 1.0f);
+      }
+    }
+    return usageBrightness(reading.percent, chosen, reading.phase, moving);
+  }
+
+  static float fade(float shown, bool wanted, float elapsed) {
+    return wanted ? std::min(1.0f, shown + elapsed * 8.0f) : std::max(0.0f, shown - elapsed / usagePillFadeSeconds);
+  }
+
+  UsageLights advanceUsage(std::chrono::steady_clock::time_point now, float elapsed, bool moving) {
+    const UsageSettings& chosen = settings.usage;
+    UsageValues percents;
+    std::array<float, usageLightCount> brightness{};
+    for (std::size_t index = 0; index < usageLightCount; ++index) {
+      UsageReading& reading = usageReadings[index];
+      expire(reading, std::string(usageNames[index]) + " usage", now);
+      brightness[index] = advanceEbb(reading, elapsed, moving);
+      percents[index] = reading.percent;
+    }
+    usagePill = fade(usagePill, overUsage, elapsed);
+    return usageLights(percents, chosen, brightness, usagePill, usagePinned);
+  }
+
+  static std::optional<float> secondsSince(std::optional<std::chrono::steady_clock::time_point>& start,
+      std::chrono::steady_clock::time_point now, float length) {
+    if (!start) {
+      return std::nullopt;
+    }
+    const float seconds = std::chrono::duration<float>(now - *start).count();
+    if (seconds >= length) {
+      start.reset();
+      return std::nullopt;
+    }
+    return seconds;
+  }
+
+  Pets advancePets(std::chrono::steady_clock::time_point now, float elapsed, bool moving) {
+    PetValues values;
+    for (std::size_t index = 0; index < petValueCount; ++index) {
+      expire(petReadings[index], std::string(petValueNames[index]) + " value", now);
+      values[index] = petReadings[index].percent;
+    }
+    PetMotion motion;
+    motion.weekBrightness = advanceEbb(petReadings[petValueIndex("codexWeek")], elapsed, moving);
+    codexPill = fade(codexPill, overCodexPet, elapsed);
+    voicePill = fade(voicePill, overVoicePet, elapsed);
+    motion.codexPill = codexPill;
+    motion.voicePill = voicePill;
+    motion.zoomies = secondsSince(zoomiesAt, now, zoomiesSeconds);
+    motion.rewind = secondsSince(rewindAt, now, rewindSeconds);
+    motion.rewindFrom = rewindFrom;
+    return petsFrom(values, settings.usage, awake(), speaking, motion);
   }
 
   void tick() {
@@ -470,29 +917,41 @@ class Body {
         player.stop();
         speaking = false;
       }
+      if (const std::optional<std::string> failure = player.takeFailure()) {
+        warn("a line was cut short: " + *failure);
+      }
       if (!speaking && !queue.empty()) {
         try {
           startNextUtterance();
         } catch (const std::exception& error) {
-          std::fprintf(stderr, "galena: a queued line was dropped: %s\n", error.what());
+          warn(std::string("a queued line was dropped: ") + error.what());
         }
       }
       if (!speaking) {
         animator.setMood(*restingMood);
       }
-      animator.setAwake(speaking || std::string_view(link->name) == "ready");
+      const bool isAwake = awake();
+      animator.setAwake(isAwake);
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
       frame.powerButton = wantsPress;
+      frame.question = questionWaiting();
+      const bool knobWanted = overKnob || turning
+        || std::chrono::duration<float>(now - lastKnobChange).count() < knobLingerSeconds;
+      knobShown = knobWanted ? std::min(1.0f, knobShown + elapsed * 8.0f) : std::max(0.0f, knobShown - elapsed * 3.0f);
+      frame.volume = volume;
+      frame.knobShown = knobShown;
+      const bool moving = settings.usage.ebb && isAwake && !motionReduced(settings.usage);
+      frame.usage = advanceUsage(now, elapsed, moving);
+      frame.pets = advancePets(now, elapsed, moving);
       buttonPoint = powerButtonPoint(frame, pixelScale);
-      surface.draw(frame, pixelScale);
-      if (!options.hidden) {
-        surface.present(window, position);
+      knobAt = knobPoint(frame, pixelScale);
+      shownFrame = frame;
+      if (screen) {
+        screen->present(frame, pixelScale, position);
       }
     } catch (const std::exception& error) {
-      std::fprintf(stderr, "galena: %s\n", error.what());
-      exitCode = 1;
-      DestroyWindow(window);
+      failBody(error.what());
     }
   }
 
@@ -500,7 +959,7 @@ class Body {
   float pixelScale;
   int width;
   int height;
-  Surface surface;
+  std::optional<Screen> screen;
   const MoodPose* restingMood;
   const Link* link;
   Animator animator;
@@ -509,8 +968,35 @@ class Body {
   bool speaking = false;
   bool dragging = false;
   bool pressing = false;
+  bool pressingQuestion = false;
   bool wantsPress = false;
+  bool turning = false;
+  bool overKnob = false;
+  bool overUsage = false;
+  bool usagePinned = false;
+  bool draggedPastThreshold = true;
+  bool watchingLeave = false;
+  std::array<UsageReading, usageLightCount> usageReadings{};
+  float usagePill = 0.0f;
+  std::array<UsageReading, petValueCount> petReadings{};
+  bool overCodexPet = false;
+  bool overVoicePet = false;
+  float codexPill = 0.0f;
+  float voicePill = 0.0f;
+  std::optional<std::chrono::steady_clock::time_point> zoomiesAt;
+  std::optional<std::chrono::steady_clock::time_point> rewindAt;
+  int rewindFrom = 100;
+  POINT pressStart{};
+  Frame shownFrame;
+  int volume = recordedVolume;
+  int turnStartVolume = recordedVolume;
+  long turnStartY = 0;
+  int wheelTurn = 0;
+  float knobShown = 0.0f;
+  std::chrono::steady_clock::time_point lastKnobChange;
   D2D1_POINT_2F buttonPoint{};
+  D2D1_POINT_2F knobAt{};
+  Settings settings;
   HWND window = nullptr;
   POINT position{};
   POINT grabOffset{};
@@ -518,6 +1004,9 @@ class Body {
   int exitCode = 0;
   std::optional<Journal> journal;
   std::unique_ptr<SessionKeeper> keeper;
+  std::optional<Question> question;
+  std::unique_ptr<QuestionWindow> questionWindow;
+  std::string questionOutcome;
 };
 
 void renderStill(const Options& options) {
@@ -526,8 +1015,38 @@ void renderStill(const Options& options) {
   Frame frame = stillFrame(mood, options.renderSeconds, options.renderLevel);
   frame.link = &requireLink(options.renderLink);
   frame.powerButton = options.renderButton;
+  frame.question = options.renderQuestion;
+  frame.volume = options.volume;
+  frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
+  const UsageSettings chosen = options.settingsPath.empty() ? UsageSettings{} : readSettings(options.settingsPath).usage;
+  const bool moving = chosen.ebb && !options.renderAsleep && !motionReduced(chosen);
+  std::array<float, usageLightCount> brightness{};
+  for (std::size_t index = 0; index < usageLightCount; ++index) {
+    const std::optional<int>& percent = options.renderUsage[index];
+    const float period = percent ? usageEbb(*percent, chosen).period : 0.0f;
+    const float phase = period > 0.0f ? std::fmod(options.renderSeconds / period, 1.0f) : 0.0f;
+    brightness[index] = usageBrightness(percent, chosen, phase, moving);
+  }
+  frame.usage = usageLights(options.renderUsage, chosen, brightness, options.renderHover ? 1.0f : 0.0f, options.renderPinned);
+  const std::optional<int>& week = options.renderPets[petValueIndex("codexWeek")];
+  const float weekPeriod = week ? usageEbb(*week, chosen).period : 0.0f;
+  PetMotion motion;
+  motion.weekBrightness = usageBrightness(week, chosen, weekPeriod > 0.0f ? std::fmod(options.renderSeconds / weekPeriod, 1.0f) : 0.0f,
+    moving);
+  motion.codexPill = options.renderPetHover ? 1.0f : 0.0f;
+  motion.voicePill = motion.codexPill;
+  motion.zoomies = options.renderZoomies;
+  motion.rewind = options.renderRewind;
+  frame.pets = petsFrom(options.renderPets, chosen, !options.renderAsleep, options.renderLevel > 0.0f, motion);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
+}
+
+void mixRecording(const Options& options) {
+  if (options.mixInto.empty()) {
+    throw std::runtime_error("--mix takes --into <file.wav>, where the mixed recording goes");
+  }
+  saveRecording(options.mixInto, voiced(loadRecording(options.mixPath), options.volume));
 }
 
 }
@@ -535,8 +1054,13 @@ void renderStill(const Options& options) {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   bool showFailure = true;
   try {
-    const Options options = parseOptions();
-    showFailure = !options.hidden && options.renderPath.empty();
+    const std::vector<std::wstring> arguments = commandLine();
+    showFailure = showsFailures(arguments);
+    const Options options = parseOptions(arguments);
+    if (!options.mixPath.empty()) {
+      mixRecording(options);
+      return 0;
+    }
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     check(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED), "start COM");
     if (!options.renderPath.empty()) {

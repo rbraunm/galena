@@ -4,6 +4,9 @@
 #include <string>
 #include <string_view>
 
+#include "pets.h"
+#include "usage.h"
+
 struct MoodPose {
   const char* name;
   float tiltDegrees;
@@ -43,6 +46,11 @@ struct Frame {
   float mouthCurve = 0.0f;
   float mouthLevel = 0.0f;
   bool powerButton = false;
+  bool question = false;
+  int volume = 100;
+  float knobShown = 0.0f;
+  UsageLights usage;
+  Pets pets;
 };
 
 const MoodPose* findMood(std::string_view name);

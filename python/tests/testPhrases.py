@@ -22,7 +22,7 @@ class PhraseBankTests(unittest.TestCase):
 
   def save(self, name, text, mood, *answers):
     self.transport = RecordingTransport(answers)
-    return self.bank.save(name, text, mood, voice.Voice(self.transport))
+    return self.bank.save(name, text, mood, voice.Voice(self.transport, "galenaTestNoVoiceSettings"))
 
   def sound(self, name):
     with wave.open(self.bank.recordingPath(name), "rb") as recording:

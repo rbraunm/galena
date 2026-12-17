@@ -5,7 +5,8 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, deploy, speech
+from galenaClient import body, deploy, history, speech, usage
+from galenaClient import question as questions
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
 
@@ -19,7 +20,9 @@ server = MCPServer(name="galena", instructions=(
   "mood each was made from. say makes a new line with ElevenLabs, which costs credits and sends its text off this "
   "machine; the line is said once and not kept. A saved phrase followed by a new line is a good way to answer at once "
   "and then say the particular thing. savePhrase adds a short phrase that will be wanted again; long or one-off lines "
-  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. The body is a "
+  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. ask is only for what must not pass "
+  "through chat: a secret the owner types, which goes to OpenBao and never comes back, or something secured to show "
+  "them. Feedback, choices and settings are asked in chat. The body is a "
   "separate program; when a tool says it is not running, restartBody starts it. The ElevenLabs key is the one OpenBao "
   "holds under services/elevenlabs/api."))
 
@@ -27,7 +30,8 @@ server = MCPServer(name="galena", instructions=(
 def attempt(action):
   try:
     return action()
-  except (body.BodyError, deploy.DeployError, PhraseError, VoiceError, SecretStoreError, ValueError, OSError) as error:
+  except (body.BodyError, deploy.DeployError, PhraseError, questions.QuestionError, VoiceError, SecretStoreError, ValueError,
+      OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -87,6 +91,21 @@ def forgetPhrase(name: str) -> dict:
 
 
 @server.tool()
+def listLines(count: int = 10) -> list:
+  """The lines ElevenLabs made most recently (said with say, or made for a phrase), newest first: each one's lineID,
+  when it was made (UTC) and its words with the delivery tag. count is from 1 to 100."""
+  return attempt(lambda: history.recentLines(count))
+
+
+@server.tool()
+def writeLine(lineID: str, path: str) -> dict:
+  """Writes a line ElevenLabs made earlier (a lineID from listLines) to a new .wav or .mp3 file at an absolute path,
+  the take as it was first heard, without making it again or spending credits. Returns its path, length in seconds and
+  words. It never replaces a file that is already there."""
+  return attempt(lambda: history.writeLine(lineID, path))
+
+
+@server.tool()
 def setMood(mood: str) -> str:
   """Sets the mood the body rests in when it is not speaking, and returns the body's status. Moods: neutral, pleased,
   amused, dry, curious, worried, sorry, excited, sleepy."""
@@ -106,8 +125,47 @@ def stopSpeaking() -> str:
 
 
 @server.tool()
+def ask(question: str, choices: list[str], fields: list[dict] | None = None, detail: str = "", secretPath: str = "",
+    secretNotes: dict[str, str] | None = None, replaceSecret: bool = False, waitSeconds: int = 300) -> dict:
+  """Asks the owner something at their desk: a letter stands up out of a slot in Galena's head, and the question's
+  window opens only when they click it, so say aloud that there is a question. Use it only when the input or what is shown must be
+  secured and kept out of chat; feedback, choices and settings are asked in chat, not here. question is the heading; detail is optional text under it.
+  choices are the buttons (one or more); "Not now" is always offered besides them and answers cancelled. fields are
+  inputs, each {"name", "label", "kind"} with kind text, secret (typed hidden) or pick (a list: "options", a list of
+  words), and optionally "initial" (not for a secret) and "required" (true by default; the buttons stay off until every
+  required field has an answer). A question with a secret field offers one choice, and its answer goes to OpenBao at
+  secretPath (such as services/atlassian/api): every answered field by its name, plus secretNotes (such as
+  {"expiresAt": "2027-12-16", "comment": "..."}). The secret never comes back here. An entry already at secretPath is
+  refused before asking unless replaceSecret. One question is up at a time. Waits up to waitSeconds (0 to 1500) and
+  returns {"state": "answered", "choice", "values" (the fields that are not secret), and "saved" and "secretFields"
+  when a secret was stored}, {"state": "cancelled"}, or the state "waiting" (not yet opened) or "open" when the time
+  ran out; then awaitAnswer waits again and withdrawQuestion takes it down."""
+  return attempt(lambda: questions.ask(question, choices, fields or (), detail, secretPath, secretNotes, replaceSecret,
+    waitSeconds))
+
+
+@server.tool()
+def awaitAnswer(waitSeconds: int = 300) -> dict:
+  """Waits again, up to waitSeconds (0 to 1500), for the answer to the question already up, and returns as ask does."""
+  return attempt(lambda: questions.awaitAnswer(waitSeconds))
+
+
+@server.tool()
+def withdrawQuestion() -> str:
+  """Takes down the question that is up, closing its window if it is open, without an answer."""
+  def withdraw():
+    questions.withdraw()
+    return "withdrawn"
+  return attempt(withdraw)
+
+
+@server.tool()
 def restartBody() -> str:
   """Starts the body, or replaces a running one: stops it, installs the body build now on disk, starts it, and returns
   its status. Use it when the body is not running and after the body has been rebuilt. The body comes back where it
   was, in its neutral mood, with nothing queued; the Claude session it keeps carries on."""
-  return attempt(lambda: deploy.restartBody(deploy.buildPath, deploy.installedPath()))
+  def restart():
+    status = deploy.restartBody(deploy.buildPath, deploy.installedPath())
+    usage.resend.now()
+    return status
+  return attempt(restart)

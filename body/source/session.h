@@ -5,6 +5,8 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 #include <windows.h>
 
@@ -33,7 +35,9 @@ struct SessionSettings {
   int loginCheckSeconds = 15;
 };
 
-std::optional<SessionSettings> readSessionSettings(const std::filesystem::path& path);
+using SettingsEntry = std::pair<std::string, std::string>;
+
+SessionSettings sessionSettings(const std::vector<SettingsEntry>& entries);
 
 class SessionKeeper {
  public:
