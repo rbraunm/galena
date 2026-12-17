@@ -29,7 +29,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
-| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
+| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers; the body writes secret answers to OpenBao itself, so they never cross the pipe or come back (see [Questions](#questions)) |
 | `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
 | `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
@@ -363,7 +363,9 @@ python -m venv .venv
 .venv\Scripts\python.exe -m pip install -e .
 ```
 
-Tests (the network, OpenBao and Claude Code stood in for; the real body, hidden and silent, on pipes of its own):
+Tests (the network, OpenBao and Claude Code stood in for; the real body, hidden and silent, on pipes of its own). The
+stand-in OpenBao listens on this machine's loopback, and its AppRole login is a Credential Manager entry that lasts
+until sign-out and is deleted after each test:
 
 ```powershell
 cd python
