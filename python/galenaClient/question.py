@@ -63,7 +63,7 @@ def questionLine(question, detail, fields, choices):
 
 def ask(question, choices, fields=(), detail="", secretPath="", secretNotes=None, replaceSecret=False, waitSeconds=300,
     pipe=body.pipeName, store=None):
-  """Puts a question behind the body's eye and waits up to waitSeconds for the owner's answer."""
+  """Puts a question in the slot on Galena's head and waits up to waitSeconds for the owner's answer."""
   global pending
   if not isinstance(question, str) or not question:
     raise ValueError("a question needs its words")

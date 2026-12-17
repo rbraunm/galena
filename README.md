@@ -69,6 +69,8 @@ a fresh sign-in has. (The spawn mode is given so that the server does not stop t
 | grey | there is no session: none is kept, it has stopped, or Galena has given up |
 | red, pulsing | Claude Code is signed out. Galena says so once; the session starts by itself once the sign-in is done |
 
+![The light of Galena's mouth: green, amber, red with the power button, and grey](docs/session.png)
+
 With no session Galena is dormant: eye shut, still, breathing slowly. It wakes when the light turns green, and for as
 long as it is speaking.
 
@@ -150,6 +152,9 @@ layered with an all but invisible mask of what the last frame drew, read back fr
 by pixel: the pointer is caught where Galena is drawn and passes through everywhere else. A hidden body draws nothing;
 `--render` draws in software.
 
+The pictures in this README are drawn from the body itself: with the body built, `docs\drawPictures.ps1` renders
+every state with `--render`, opens a question window on a hidden body of its own, and lays them out in `docs`.
+
 ### Questions
 
 A client asks the owner something with `ask`, only when it must be kept out of chat: secured input such as a
@@ -160,6 +165,8 @@ beside Galena: its heading and words, its fields, a button for each choice and *
 dark theme Windows uses for apps, as it was when the window opened. It is the one window the
 body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
 the body, so when it closes the keyboard goes back to the window the person was in.
+
+![A question waiting as a letter in the slot, and the window a click on it opens](docs/question.png)
 
 - **Fields** are typed (`text`), typed hidden (`secret`) or picked from a list (`pick`). The choice buttons stay off
   until every required field has an answer. **Not now**, or closing the window, answers cancelled.
@@ -180,6 +187,8 @@ every other program's. Drag it up to turn it up and down to turn it down (one st
 over it (five steps a notch; Windows passes the wheel to a window it does not focus only while **Scroll inactive
 windows when hovering over them** is on). Its pointer is straight up at 100 and turns 135 degrees either way to 0 and
 200; while the pointer is over the knob, while it turns and for a moment after, the number shows beside it.
+
+![The volume knob at 0, 100 and 200, and while it turns](docs/knob.png)
 
 The volume is kept as `volume` in the settings file, written when a turn ends. 100 plays the recording unchanged; the
 gain is the square of the share of 100 (50 is a quarter of the amplitude, 12 dB down; 0 is silence; 200 is four
@@ -204,6 +213,8 @@ and they and any light shown only for the pointer fade 300 ms after it leaves. A
 showing and lit, a faint ring around each
 marks them pinned, and their words take a darker edge while pointed at. A second click unpins them. A press that moves
 past Windows' drag threshold moves the body as anywhere else, and is not a click.
+
+![The usage lights: dark at rest, pointed at, amber, amber and red, pinned, and not known](docs/usage.png)
 
 The body does not find the usage itself; a client sends each value with the `usage` command, and a value not sent
 again within `usageHoldSeconds` becomes unknown, so a client that has stopped leaves no stale number. The usage is not
@@ -253,10 +264,16 @@ antenna's tip is a light for the week, blue, amber or red, breathing as the usag
 is not known. Its mouth is a dark lip over a line of light, wrapped into the left edge as Galena's is. Pointing at the
 cat shows `Session n% · Week n%`. When a new session starts the cat gets the zoomies: it runs under Galena and back.
 
+![The cat: a fresh session, half the session, asleep when it is spent, and pointed at](docs/cat.png)
+
+![The cat's zoomies under Galena](docs/zoomies.png)
+
 **The bird** is a cassette with tape-loop wings and a pencil beak, perched on Galena's head; it shows ElevenLabs'
 credits. Its reels hold the month's credits as tape, unused on the left and used on the right. While Galena speaks it
 hovers and its reels turn; running low it wobbles; out of credits it has landed with its tape gone slack. A new month
 rewinds the tape. Pointing at it shows `Voice n%`.
+
+![The bird: a full month, half used, running low, out, while Galena speaks, rewinding, and pointed at](docs/bird.png)
 
 While Galena is dormant both are still: the cat sleeps and the bird stays perched.
 

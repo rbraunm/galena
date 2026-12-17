@@ -674,7 +674,7 @@ class Body {
         throw std::runtime_error("a question is already waiting or its answer has not been taken; withdraw it first");
       }
       question = parseQuestion(rest);
-      note("a question is waiting behind the eye");
+      note("a question is waiting in the slot");
       return "ok";
     }
     if (verb == "question" && rest.empty()) {
