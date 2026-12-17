@@ -376,17 +376,17 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
 }
 
 // A question waiting to be opened is a letter coming sideways out of a slot cut into the face just inside its top edge,
-// flap to the right and seal in blue (the link's colour belongs to the session). It stands clear of the bird's perch.
+// flap to the left and seal in blue (the link's colour belongs to the session). It stands clear of the bird's perch.
 void drawLetter(Painter& painter) {
   const float left = letterX - letterHalfWidth;
   const float right = letterX + letterHalfWidth;
   const float top = slotY - letterHeight;
   const float bottom = top + letterLength;
-  const D2D1_POINT_2F apex = D2D1::Point2F(right - 24.0f, top + letterLength / 2.0f);
+  const D2D1_POINT_2F apex = D2D1::Point2F(left + 24.0f, top + letterLength / 2.0f);
   painter.roundedFill(left - 8.0f, slotY - 5.0f, right + 8.0f, slotY + 5.0f, 5.0f, outlineColor);
   painter.clipTo(left - 6.0f, top - 6.0f, right + 6.0f, slotY, 0.0f);
   painter.box(left, top, right, bottom, 5.0f, paperColor, 7.0f);
-  painter.line({D2D1::Point2F(right - 7.0f, top + 6.0f), apex, D2D1::Point2F(right - 7.0f, bottom - 6.0f)}, outlineColor, 5.0f);
+  painter.line({D2D1::Point2F(left + 7.0f, top + 6.0f), apex, D2D1::Point2F(left + 7.0f, bottom - 6.0f)}, outlineColor, 5.0f);
   painter.ellipse(apex, 6.0f, 6.0f, calmLight);
   painter.unclip();
   painter.line({D2D1::Point2F(left - 4.0f, slotY + 2.0f), D2D1::Point2F(right + 4.0f, slotY + 2.0f)}, outlineColor, 7.0f);
