@@ -5,6 +5,8 @@
 #include <stdexcept>
 
 #include <commctrl.h>
+#include <dwmapi.h>
+#include <uxtheme.h>
 
 #include "failure.h"
 #include "text.h"
@@ -21,6 +23,21 @@ constexpr std::size_t mostOptions = 30;
 constexpr int longestAnswer = 1000;
 const wchar_t* const questionClassName = L"galenaQuestion";
 const std::set<std::string> fieldKinds = {"pick", "secret", "text"};
+
+// Windows keeps the apps' light or dark choice here; with no value written it has never left the light default.
+bool appsUseDarkTheme() {
+  DWORD light = 1;
+  DWORD size = sizeof(light);
+  const LSTATUS read = RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+    L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size);
+  if (read == ERROR_FILE_NOT_FOUND) {
+    return false;
+  }
+  if (read != ERROR_SUCCESS) {
+    throw std::runtime_error("could not read whether apps use the dark theme (Windows error " + std::to_string(read) + ")");
+  }
+  return light == 0;
+}
 
 bool unreserved(unsigned char letter) {
   return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9') || letter == '-'
@@ -225,7 +242,6 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
     windowClass.lpfnWndProc = route;
     windowClass.hInstance = instance;
     windowClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    windowClass.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
     windowClass.lpszClassName = questionClassName;
     if (RegisterClassExW(&windowClass) == 0) {
       throw windowsFailure("register the question's window class");
@@ -248,12 +264,25 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
   if (font == nullptr || titleFont == nullptr) {
     throw windowsFailure("make the question's font");
   }
+  dark = appsUseDarkTheme();
+  textColor = dark ? RGB(255, 255, 255) : GetSysColor(COLOR_WINDOWTEXT);
+  backgroundColor = dark ? RGB(32, 32, 32) : GetSysColor(COLOR_WINDOW);
+  fieldColor = dark ? RGB(45, 45, 45) : GetSysColor(COLOR_WINDOW);
+  backgroundBrush = CreateSolidBrush(backgroundColor);
+  fieldBrush = CreateSolidBrush(fieldColor);
+  if (backgroundBrush == nullptr || fieldBrush == nullptr) {
+    throw windowsFailure("make the question's colours");
+  }
   // Not owned by the body: when it closes, Windows hands the keyboard back to the window the person was in, never to
   // the body.
   window = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, questionClassName, L"Galena asks",
     WS_POPUP | WS_CAPTION | WS_SYSMENU, 0, 0, 100, 100, nullptr, nullptr, instance, this);
   if (window == nullptr) {
     throw windowsFailure("create the question's window");
+  }
+  if (dark) {
+    const BOOL darkFrame = TRUE;
+    check(DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkFrame, sizeof(darkFrame)), "darken the question's frame");
   }
   titleLabel = addControl(L"STATIC", widen(question.title), SS_LEFT | SS_NOPREFIX, 0, 0, titleFont);
   if (!question.detail.empty()) {
@@ -286,6 +315,15 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
     choiceButtons.push_back(addControl(L"BUTTON", widen(question.choices[index]), style, 0, choiceBaseID + static_cast<int>(index), font));
   }
   cancelButton = addControl(L"BUTTON", L"Not now", WS_TABSTOP | BS_PUSHBUTTON, 0, IDCANCEL, font);
+  if (dark) {
+    for (const HWND control : fieldControls) {
+      check(SetWindowTheme(control, L"DarkMode_CFD", nullptr), "darken a field");
+    }
+    for (const HWND button : choiceButtons) {
+      check(SetWindowTheme(button, L"DarkMode_Explorer", nullptr), "darken a button");
+    }
+    check(SetWindowTheme(cancelButton, L"DarkMode_Explorer", nullptr), "darken a button");
+  }
   layOut();
   updateChoices();
   if (shown) {
@@ -304,6 +342,8 @@ QuestionWindow::~QuestionWindow() {
   DestroyWindow(window);
   DeleteObject(font);
   DeleteObject(titleFont);
+  DeleteObject(backgroundBrush);
+  DeleteObject(fieldBrush);
   wipe(outcome);
 }
 
@@ -350,9 +390,28 @@ LRESULT QuestionWindow::handle(HWND target, UINT message, WPARAM wParam, LPARAM 
     case WM_CLOSE:
       finish(-1);
       return 0;
+    case WM_ERASEBKGND: {
+      RECT client{};
+      GetClientRect(target, &client);
+      FillRect(reinterpret_cast<HDC>(wParam), &client, backgroundBrush);
+      return 1;
+    }
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+      return colorControl(reinterpret_cast<HDC>(wParam), false);
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX:
+      return colorControl(reinterpret_cast<HDC>(wParam), true);
     default:
       return DefWindowProcW(target, message, wParam, lParam);
   }
+}
+
+// Labels sit on the window's own colour and fields on theirs, in the theme the person chose for apps.
+LRESULT QuestionWindow::colorControl(HDC context, bool field) const {
+  SetTextColor(context, textColor);
+  SetBkColor(context, field ? fieldColor : backgroundColor);
+  return reinterpret_cast<LRESULT>(field ? fieldBrush : backgroundBrush);
 }
 
 HWND QuestionWindow::addControl(const wchar_t* className, const std::wstring& text, DWORD style, DWORD extendedStyle, int id,

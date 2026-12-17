@@ -154,7 +154,8 @@ by pixel: the pointer is caught where Galena is drawn and passes through everywh
 
 A client asks the owner something with `ask`. A question mark takes the eye's place, in a slow blue halo, and nothing
 opens until it is clicked; the power button, when it is shown, comes first. The click opens the question's window
-beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is the one window the
+beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
+dark theme Windows uses for apps, as it was when the window opened. It is the one window the
 body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
 the body, so when it closes the keyboard goes back to the window the person was in.
 

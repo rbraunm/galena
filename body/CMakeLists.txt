@@ -25,4 +25,4 @@ add_executable(galena WIN32
   source/usage.cpp)
 target_compile_definitions(galena PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(galena PRIVATE /W4 /WX /permissive- /utf-8)
-target_link_libraries(galena PRIVATE comctl32 d2d1 d3d11 dcomp dwrite dxgi userenv windowscodecs winmm)
+target_link_libraries(galena PRIVATE comctl32 d2d1 d3d11 dcomp dwmapi dwrite dxgi userenv uxtheme windowscodecs winmm)

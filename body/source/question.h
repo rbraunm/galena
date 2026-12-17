@@ -51,6 +51,7 @@ class QuestionWindow {
   void updateChoices();
   std::string fieldValue(std::size_t index) const;
   void finish(int choice);
+  LRESULT colorControl(HDC context, bool field) const;
 
   Question question;
   HWND bodyWindow;
@@ -58,6 +59,12 @@ class QuestionWindow {
   HFONT font = nullptr;
   HFONT titleFont = nullptr;
   UINT dpi = 96;
+  bool dark = false;
+  COLORREF textColor = 0;
+  COLORREF backgroundColor = 0;
+  COLORREF fieldColor = 0;
+  HBRUSH backgroundBrush = nullptr;
+  HBRUSH fieldBrush = nullptr;
   HWND titleLabel = nullptr;
   HWND detailLabel = nullptr;
   std::vector<HWND> fieldLabels;
