@@ -29,7 +29,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
-| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk: a question mark takes the eye's place and the question opens when they click it. It offers choices, takes typed, hidden or picked answers, and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
+| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk: a letter stands up out of a slot in Galena's head and the question opens when they click it. It offers choices, takes typed, hidden or picked answers, and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
 | `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
 | `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
@@ -152,8 +152,8 @@ by pixel: the pointer is caught where Galena is drawn and passes through everywh
 
 ### Questions
 
-A client asks the owner something with `ask`. A question mark takes the eye's place, in a slow blue halo, and nothing
-opens until it is clicked; the power button, when it is shown, comes first. The click opens the question's window
+A client asks the owner something with `ask`. A letter stands up out of a slot in the top of Galena's head, sealed in
+blue, clear of the bird's perch, and nothing opens until it is clicked. The click opens the question's window
 beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
 dark theme Windows uses for apps, as it was when the window opened. It is the one window the
 body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
@@ -273,7 +273,7 @@ can hover while Galena hops.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the question mark, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the letter of a waiting question, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other

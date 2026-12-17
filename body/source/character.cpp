@@ -29,6 +29,10 @@ constexpr float eyeY = 213.0f;
 constexpr float knobX = 341.0f;
 constexpr float knobY = 206.0f;
 constexpr float knobRadius = 15.0f;
+constexpr float letterX = 238.0f;
+constexpr float letterHalfWidth = 30.0f;
+constexpr float letterHeight = 40.0f;
+constexpr float slotY = 56.0f;
 constexpr float ledX = 341.0f;
 constexpr std::array<float, usageLightCount> ledYs = {121.0f, 158.0f};
 const std::array<std::wstring, usageLightCount> ledLabels = {L"Week ", L"Fable "};
@@ -53,6 +57,7 @@ const D2D1_COLOR_F catMouthColor = D2D1::ColorF(0x2fb344);
 const D2D1_COLOR_F tapeColor = D2D1::ColorF(0x6b3b1f);
 const D2D1_COLOR_F pencilColor = D2D1::ColorF(0xf5c518);
 const D2D1_COLOR_F woodColor = D2D1::ColorF(0xe9c896);
+const D2D1_COLOR_F paperColor = D2D1::ColorF(0xfffdf6);
 constexpr float pillRight = 466.0f;
 constexpr float catHomeX = 414.0f;
 constexpr float catGroundY = 425.0f;
@@ -369,19 +374,19 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
   painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
 }
 
-// A question waiting to be opened takes the eye's place the same way: a disc with a question mark, in a slow blue halo
-// (the link's colour belongs to the session).
-void drawQuestionButton(Painter& painter, const Frame& frame) {
-  const D2D1_POINT_2F center = D2D1::Point2F(eyeX, eyeY);
-  const float pulse = 0.55f + 0.45f * std::sin(frame.seconds * 3.0f);
-  painter.ellipse(center, 27.0f, 27.0f, calmLight, 0.4f * pulse);
-  painter.ellipse(center, 20.0f, 20.0f, outlineColor);
-  painter.ellipse(center, 15.5f, 15.5f, shellColor);
-  painter.curve(D2D1::Point2F(eyeX - 5.5f, eyeY - 5.0f), D2D1::Point2F(eyeX - 5.5f, eyeY - 13.0f), D2D1::Point2F(eyeX + 6.5f, eyeY - 13.0f),
-    D2D1::Point2F(eyeX + 5.5f, eyeY - 5.5f), outlineColor, 3.5f);
-  painter.curve(D2D1::Point2F(eyeX + 5.5f, eyeY - 5.5f), D2D1::Point2F(eyeX + 4.5f, eyeY - 1.0f), D2D1::Point2F(eyeX, eyeY - 1.0f),
-    D2D1::Point2F(eyeX, eyeY + 3.5f), outlineColor, 3.5f);
-  painter.ellipse(D2D1::Point2F(eyeX, eyeY + 9.0f), 2.3f, 2.3f, outlineColor);
+// A question waiting to be opened is a letter standing up out of a slot in the top of the head, its seal in blue (the
+// link's colour belongs to the session). It stands clear of the bird's perch.
+void drawLetter(Painter& painter, ID2D1RenderTarget* target, const D2D1::Matrix3x2F& headWorld) {
+  const float left = letterX - letterHalfWidth;
+  const float right = letterX + letterHalfWidth;
+  const float top = slotY - letterHeight;
+  target->SetTransform(D2D1::Matrix3x2F::Rotation(-5.0f, D2D1::Point2F(letterX, slotY)) * headWorld);
+  painter.box(left, top, right, slotY - 2.0f, 4.0f, paperColor, 5.0f);
+  painter.line({D2D1::Point2F(left + 5.0f, top + 5.0f), D2D1::Point2F(letterX, top + 22.0f), D2D1::Point2F(right - 5.0f, top + 5.0f)},
+    outlineColor, 3.0f);
+  painter.ellipse(D2D1::Point2F(letterX, top + 22.0f), 5.5f, 5.5f, calmLight);
+  target->SetTransform(headWorld);
+  painter.line({D2D1::Point2F(letterX - letterHalfWidth - 9.0f, slotY), D2D1::Point2F(letterX + letterHalfWidth + 9.0f, slotY)}, outlineColor, 10.0f);
 }
 
 // The knob turns through 270 degrees with 100, the voice as recorded, straight up at the tick.
@@ -773,10 +778,6 @@ void drawEye(Painter& painter, const Frame& frame) {
     drawPowerButton(painter, frame);
     return;
   }
-  if (frame.question) {
-    drawQuestionButton(painter, frame);
-    return;
-  }
   const D2D1_POINT_2F eye = D2D1::Point2F(eyeX + frame.gazeX, eyeY + frame.gazeY);
   const float radius = 13.0f * frame.eyeSize;
   if (frame.eyeOpen < 0.08f) {
@@ -830,6 +831,15 @@ bool onVoicePet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
   return local.x >= -27.0f && local.x <= 39.0f && local.y >= -45.0f && local.y <= 2.0f;
 }
 
+bool onLetter(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
+  D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
+  if (!frame.question || !toHead.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F onHead = toHead.TransformPoint(canvasPoint);
+  return std::abs(onHead.x - letterX) <= letterHalfWidth + 6.0f && onHead.y >= slotY - letterHeight - 8.0f && onHead.y <= slotY + 5.0f;
+}
+
 bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
   D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
   if (!toHead.Invert()) {
@@ -871,6 +881,9 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
   drawEye(painter, frame);
   drawKnob(painter, frame);
+  if (frame.question) {
+    drawLetter(painter, target, head * world);
+  }
   if (frame.pets.voice.used) {
     drawVoicePet(target, painter, frame, head * world);
   }

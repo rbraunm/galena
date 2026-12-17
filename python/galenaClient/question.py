@@ -1,5 +1,5 @@
-"""Questions asked through Galena's body. A question mark takes the eye's place and the question's window opens only
-when the owner clicks it. Secret answers go straight to OpenBao and never come back to the caller."""
+"""Questions asked through Galena's body. A letter stands up out of a slot in Galena's head and the question's window
+opens only when the owner clicks it. Secret answers go straight to OpenBao and never come back to the caller."""
 import time
 from urllib.parse import quote, unquote
 

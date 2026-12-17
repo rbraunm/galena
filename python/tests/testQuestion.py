@@ -292,13 +292,10 @@ class QuestionRender(unittest.TestCase):
     self.assertEqual((done.returncode, done.stderr), (0, b""))
     return Picture(path)
 
-  def testAWaitingQuestionPutsABlueHaloWhereTheEyeWas(self):
-    haloEdge = (round((285 + 23) * 0.6), round((213 + 56) * 0.6))
-    red, _, blue, _ = self.render("--question").pixel(*haloEdge)
-    self.assertGreater(blue, red)
-    red, _, blue, _ = self.render().pixel(*haloEdge)
-    self.assertGreater(red, blue)
-
+  def testAWaitingQuestionStandsALetterUpOutOfTheHead(self):
+    onTheLetter = (round(238 * 0.6), round((48 + 56) * 0.6))
+    self.assertEqual(self.render("--question").pixel(*onTheLetter), (255, 253, 246, 255))
+    self.assertEqual(self.render().pixel(*onTheLetter)[3], 0)
 
 if __name__ == "__main__":
   unittest.main()

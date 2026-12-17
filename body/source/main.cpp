@@ -401,7 +401,7 @@ class Body {
         GetCursorPos(&cursor);
         if (onPowerButton(lParam)) {
           pressing = true;
-        } else if (onQuestionButton(lParam)) {
+        } else if (onQuestionLetter(lParam)) {
           pressingQuestion = true;
         } else if (onKnob(lParam)) {
           turning = true;
@@ -479,7 +479,7 @@ class Body {
         if (pressing && onPowerButton(lParam)) {
           keeper->press();
         }
-        if (pressingQuestion && onQuestionButton(lParam)) {
+        if (pressingQuestion && onQuestionLetter(lParam)) {
           try {
             openQuestion();
           } catch (const std::exception& error) {
@@ -532,12 +532,8 @@ class Body {
     return wantsPress && keeper && x * x + y * y <= reach * reach;
   }
 
-  // A waiting question takes the eye's place as the power button does, and gives way to it.
-  bool onQuestionButton(LPARAM clientPoint) const {
-    const float x = static_cast<float>(static_cast<short>(LOWORD(clientPoint))) - buttonPoint.x;
-    const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
-    const float reach = powerButtonReach * pixelScale;
-    return questionWaiting() && !wantsPress && x * x + y * y <= reach * reach;
+  bool onQuestionLetter(LPARAM point) const {
+    return questionWaiting() && onLetter(shownFrame, pixelScale, clientPoint(point));
   }
 
   bool questionWaiting() const {

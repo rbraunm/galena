@@ -21,6 +21,7 @@ struct Lettering {
 void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lettering& lettering, const Frame& frame, float scale);
 D2D1_POINT_2F powerButtonPoint(const Frame& frame, float scale);
 D2D1_POINT_2F knobPoint(const Frame& frame, float scale);
+bool onLetter(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onCodexPet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onVoicePet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);

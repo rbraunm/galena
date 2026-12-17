@@ -127,8 +127,8 @@ def stopSpeaking() -> str:
 @server.tool()
 def ask(question: str, choices: list[str], fields: list[dict] | None = None, detail: str = "", secretPath: str = "",
     secretNotes: dict[str, str] | None = None, replaceSecret: bool = False, waitSeconds: int = 300) -> dict:
-  """Asks the owner something at their desk: a question mark takes Galena's eye, and the question's window opens only
-  when they click it, so say aloud that there is a question. Use it to offer them choices, or to ask for settings,
+  """Asks the owner something at their desk: a letter stands up out of a slot in Galena's head, and the question's
+  window opens only when they click it, so say aloud that there is a question. Use it to offer them choices, or to ask for settings,
   names or secrets they would rather type than say in chat. question is the heading; detail is optional text under it.
   choices are the buttons (one or more); "Not now" is always offered besides them and answers cancelled. fields are
   inputs, each {"name", "label", "kind"} with kind text, secret (typed hidden) or pick (a list: "options", a list of
