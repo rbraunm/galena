@@ -292,8 +292,8 @@ class QuestionRender(unittest.TestCase):
     self.assertEqual((done.returncode, done.stderr), (0, b""))
     return Picture(path)
 
-  def testAWaitingQuestionStandsALetterUpOutOfTheHead(self):
-    onTheLetter = (round(238 * 0.6), round((48 + 56) * 0.6))
+  def testAWaitingQuestionPutsALetterInTheSlotOnTheHead(self):
+    onTheLetter = (round(238 * 0.6), round((30 + 56) * 0.6))
     self.assertEqual(self.render("--question").pixel(*onTheLetter), (255, 253, 246, 255))
     self.assertEqual(self.render().pixel(*onTheLetter)[3], 0)
 

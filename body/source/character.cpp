@@ -30,8 +30,9 @@ constexpr float knobX = 341.0f;
 constexpr float knobY = 206.0f;
 constexpr float knobRadius = 15.0f;
 constexpr float letterX = 238.0f;
-constexpr float letterHalfWidth = 32.0f;
-constexpr float letterHeight = 44.0f;
+constexpr float letterHalfWidth = 24.0f;
+constexpr float letterHeight = 62.0f;
+constexpr float letterLength = 72.0f;
 constexpr float slotY = 78.0f;
 constexpr float ledX = 341.0f;
 constexpr std::array<float, usageLightCount> ledYs = {121.0f, 158.0f};
@@ -374,17 +375,20 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
   painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
 }
 
-// A question waiting to be opened is a letter standing up out of a slot cut into the face just inside its top edge, its
-// seal in blue (the link's colour belongs to the session). It stands clear of the bird's perch.
+// A question waiting to be opened is a letter coming sideways out of a slot cut into the face just inside its top edge,
+// flap to the right and seal in blue (the link's colour belongs to the session). It stands clear of the bird's perch.
 void drawLetter(Painter& painter) {
   const float left = letterX - letterHalfWidth;
   const float right = letterX + letterHalfWidth;
   const float top = slotY - letterHeight;
+  const float bottom = top + letterLength;
+  const D2D1_POINT_2F apex = D2D1::Point2F(right - 24.0f, top + letterLength / 2.0f);
   painter.roundedFill(left - 8.0f, slotY - 5.0f, right + 8.0f, slotY + 5.0f, 5.0f, outlineColor);
-  painter.box(left, top, right, slotY, 5.0f, paperColor, 7.0f);
-  painter.line({D2D1::Point2F(left + 6.0f, top + 7.0f), D2D1::Point2F(letterX, top + 22.0f), D2D1::Point2F(right - 6.0f, top + 7.0f)},
-    outlineColor, 5.0f);
-  painter.ellipse(D2D1::Point2F(letterX, top + 22.0f), 6.0f, 6.0f, calmLight);
+  painter.clipTo(left - 6.0f, top - 6.0f, right + 6.0f, slotY, 0.0f);
+  painter.box(left, top, right, bottom, 5.0f, paperColor, 7.0f);
+  painter.line({D2D1::Point2F(right - 7.0f, top + 6.0f), apex, D2D1::Point2F(right - 7.0f, bottom - 6.0f)}, outlineColor, 5.0f);
+  painter.ellipse(apex, 6.0f, 6.0f, calmLight);
+  painter.unclip();
   painter.line({D2D1::Point2F(left - 4.0f, slotY + 2.0f), D2D1::Point2F(right + 4.0f, slotY + 2.0f)}, outlineColor, 7.0f);
 }
 
