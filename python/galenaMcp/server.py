@@ -135,11 +135,12 @@ def ask(question: str, choices: list[str], fields: list[dict] | None = None, det
   words), and optionally "initial" (not for a secret) and "required" (true by default; the buttons stay off until every
   required field has an answer). A question with a secret field offers one choice, and its answer goes to OpenBao at
   secretPath (such as services/atlassian/api): every answered field by its name, plus secretNotes (such as
-  {"expiresAt": "2027-12-16", "comment": "..."}). The secret never comes back here. An entry already at secretPath is
-  refused before asking unless replaceSecret. One question is up at a time. Waits up to waitSeconds (0 to 1500) and
+  {"expiresAt": "2027-12-16", "comment": "..."}). The body writes it to OpenBao itself, so the secret never comes back
+  here. An entry already at secretPath is refused before asking, and is not overwritten if it appears while the
+  question is up, unless replaceSecret; a secret OpenBao did not take raises, and has to be asked for again. One question is up at a time. Waits up to waitSeconds (0 to 1500) and
   returns {"state": "answered", "choice", "values" (the fields that are not secret), and "saved" and "secretFields"
-  when a secret was stored}, {"state": "cancelled"}, or the state "waiting" (not yet opened) or "open" when the time
-  ran out; then awaitAnswer waits again and withdrawQuestion takes it down."""
+  when a secret was stored}, {"state": "cancelled"}, or the state "waiting" (not yet opened), "open" or "saving" when
+  the time ran out; then awaitAnswer waits again and withdrawQuestion takes it down."""
   return attempt(lambda: questions.ask(question, choices, fields or (), detail, secretPath, secretNotes, replaceSecret,
     waitSeconds))
 

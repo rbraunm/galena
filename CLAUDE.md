@@ -23,7 +23,8 @@ these are the rules particular to this repo.
 - Expected tool failures raise `ToolError` with the reason.
 - `galenaMcp/front.py` keeps Claude Code's connection and stays small, so it rarely changes; tools live in the worker (`server.py`) and reach a running session through `reloadGalena`. A change to the front itself needs the server reconnected.
 - Secrets come from OpenBao, never from tool arguments, environment variables, or the repo.
-- A secret typed into a question goes to OpenBao and never comes back to the session.
+- A secret typed into a question goes to OpenBao and never comes back to the session. The body writes it there itself;
+  it never crosses the pipe.
 
 ## Voice
 - Every new line costs ElevenLabs credits, and its text leaves this machine. Tests never reach ElevenLabs; the network is stood in for.

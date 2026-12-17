@@ -1,5 +1,6 @@
 """Questions asked through Galena's body. A letter stands up out of a slot in Galena's head and the question's window
-opens only when the owner clicks it. Secret answers go straight to OpenBao and never come back to the caller."""
+opens only when the owner clicks it. The body writes a secret answer to OpenBao itself, so it never crosses the pipe
+and never comes back to the caller."""
 import time
 from urllib.parse import quote, unquote
 
@@ -10,10 +11,6 @@ fieldKinds = ("text", "secret", "pick")
 fieldKeys = {"name", "label", "kind", "initial", "required", "options"}
 pollSeconds = 0.25
 longestWait = 1500
-
-# What this process asked and has not collected: each field's kind, and where its secrets go.
-pending = None
-
 
 class QuestionError(Exception):
   pass
@@ -50,7 +47,7 @@ def checkedFields(fields):
   return checked
 
 
-def questionLine(question, detail, fields, choices):
+def questionLine(question, detail, fields, choices, saving=None):
   words = [f"title={encoded(question)}"]
   if detail:
     words.append(f"detail={encoded(detail)}")
@@ -58,13 +55,17 @@ def questionLine(question, detail, fields, choices):
     parts = [field["kind"], field["name"], field["label"], field["initial"]]
     words.append("field=" + ",".join([*map(encoded, parts), "1" if field["required"] else "0", *map(encoded, field["options"])]))
   words += [f"choice={encoded(choice)}" for choice in choices]
+  if saving:
+    words += [f"store={encoded(saving['address'])}", f"login={encoded(saving['login'])}", f"path={encoded(saving['path'])}"]
+    words += [f"note={encoded(name)},{encoded(value)}" for name, value in saving["notes"].items()]
+    if saving["replace"]:
+      words.append("replace=1")
   return "ask " + " ".join(words)
 
 
 def ask(question, choices, fields=(), detail="", secretPath="", secretNotes=None, replaceSecret=False, waitSeconds=300,
     pipe=body.pipeName, store=None):
   """Puts a question in the slot on Galena's head and waits up to waitSeconds for the owner's answer."""
-  global pending
   if not isinstance(question, str) or not question:
     raise ValueError("a question needs its words")
   if not isinstance(choices, list) or not choices or not all(isinstance(choice, str) and choice for choice in choices):
@@ -86,13 +87,14 @@ def ask(question, choices, fields=(), detail="", secretPath="", secretNotes=None
   if clashing:
     raise ValueError(f"secretNotes and fields share the names {', '.join(clashing)}")
   checkedWait(waitSeconds)
+  saving = None
   if secretPath:
     store = store or secretStore.defaultStore()
     if store.has(secretPath) and not replaceSecret:
       raise QuestionError(f"OpenBao already holds {secretPath}; pass replaceSecret to replace it")
-  body.sendCommand(questionLine(question, detail, checked, choices), pipe)
-  pending = {"kinds": {field["name"]: field["kind"] for field in checked}, "secretPath": secretPath, "notes": notes,
-    "store": store}
+    saving = {"address": store.address, "login": store.appRoleTarget, "path": secretPath, "notes": notes,
+      "replace": bool(replaceSecret)}
+  body.sendCommand(questionLine(question, detail, checked, choices, saving), pipe)
   return collect(waitSeconds, pipe)
 
 
@@ -108,26 +110,23 @@ def awaitAnswer(waitSeconds=300, pipe=body.pipeName):
 
 
 def withdraw(pipe=body.pipeName):
-  global pending
   body.sendCommand("withdraw", pipe)
-  pending = None
 
 
 def collect(waitSeconds, pipe):
-  global pending
   deadline = time.monotonic() + waitSeconds
   while True:
     reply = body.sendCommand("question", pipe)
     if reply == "none":
-      pending = None
       raise QuestionError("there is no question up; the body drops one when it restarts")
     if reply == "cancelled":
-      pending = None
       return {"state": "cancelled"}
     if reply.startswith("answered "):
-      asked, pending = pending, None
-      return settle(reply, asked)
-    if reply not in ("waiting", "open"):
+      return answered(reply)
+    if reply.startswith("failed reason="):
+      raise QuestionError(f"the secret was not saved to OpenBao, and has to be asked for again: "
+        f"{unquote(reply[len('failed reason='):], errors='strict')}")
+    if reply not in ("waiting", "open", "saving"):
       raise QuestionError(f"Galena's body answered {reply!r} about the question")
     if time.monotonic() >= deadline:
       return {"state": reply, "note": "the question is still up: awaitAnswer waits again, withdrawQuestion takes it down"}
@@ -138,28 +137,21 @@ def answered(reply):
   words = reply.split(" ")[1:]
   if not words or not words[0].startswith("choice="):
     raise QuestionError("Galena's body answered the question without a choice")
-  values = {}
+  result = {"state": "answered", "choice": unquote(words[0][len("choice="):], errors="strict"), "values": {}}
+  secrets = []
   for word in words[1:]:
-    if not word.startswith("field="):
+    key, _, value = word.partition("=")
+    if key == "field":
+      name, kind, typed = value.split(",")
+      if kind == "secret":
+        raise QuestionError("Galena's body sent a secret's value over the pipe")
+      result["values"][name] = unquote(typed, errors="strict")
+    elif key == "secret":
+      secrets.append(value)
+    elif key == "saved":
+      result["saved"] = unquote(value, errors="strict")
+    else:
       raise QuestionError("Galena's body answered the question in words it should not use")
-    name, kind, value = word[len("field="):].split(",")
-    values[name] = (kind, unquote(value, errors="strict"))
-  return unquote(words[0][len("choice="):], errors="strict"), values
-
-
-def settle(reply, asked):
-  choice, values = answered(reply)
-  secrets = sorted(name for name, (kind, value) in values.items() if kind == "secret")
-  result = {"state": "answered", "choice": choice,
-    "values": {name: value for name, (kind, value) in values.items() if kind != "secret"}}
-  if not secrets:
-    return result
-  if asked is None:
-    raise QuestionError("a question with a secret was answered, but this worker did not ask it, so where the secret goes is "
-      "unknown; it was dropped, and the question has to be asked again")
-  entry = {name: value for name, (kind, value) in values.items() if value}
-  entry.update(asked["notes"])
-  (asked["store"] or secretStore.defaultStore()).write(asked["secretPath"], entry)
-  result["saved"] = asked["secretPath"]
-  result["secretFields"] = secrets
+  if secrets:
+    result["secretFields"] = sorted(secrets)
   return result

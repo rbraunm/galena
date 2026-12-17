@@ -1,11 +1,15 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
 #include <windows.h>
 
+#include "secretStore.h"
+
 inline constexpr UINT questionMessage = WM_APP + 5;
+inline constexpr UINT secretSavedMessage = WM_APP + 6;
 
 struct QuestionField {
   std::string kind;
@@ -21,16 +25,18 @@ struct Question {
   std::string detail;
   std::vector<QuestionField> fields;
   std::vector<std::string> choices;
+  std::optional<SecretTarget> secret;
+  SecretEntry notes;
 };
 
 std::string percentEncoded(const std::string& text);
 std::string percentDecoded(const std::string& text);
 Question parseQuestion(const std::string& spec);
-void wipe(std::string& text);
 
 // The window a waiting question opens in, on the person's click. It tells the body it is done with questionMessage;
 // the body then takes the outcome: "cancelled", or "answered choice=<chosen> field=<name>,<kind>,<value>...", every
-// value percent-encoded.
+// value percent-encoded. A question with a secret answers "answered choice=<chosen> field=... secret=<name>...
+// saved=<path>" with no secret's value in it, and hands the entry for OpenBao over apart, by takeEntry.
 class QuestionWindow {
  public:
   QuestionWindow(const Question& asked, HWND notified, bool shown);
@@ -39,6 +45,7 @@ class QuestionWindow {
   QuestionWindow& operator=(const QuestionWindow&) = delete;
   HWND handle() const { return window; }
   std::string takeOutcome();
+  SecretEntry takeEntry();
 
  private:
   static LRESULT CALLBACK route(HWND target, UINT message, WPARAM wParam, LPARAM lParam);
@@ -73,4 +80,5 @@ class QuestionWindow {
   HWND cancelButton = nullptr;
   bool done = false;
   std::string outcome;
+  SecretEntry entry;
 };

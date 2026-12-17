@@ -385,10 +385,23 @@ class Body {
         return 0;
       case questionMessage:
         if (questionWindow) {
-          questionOutcome = questionWindow->takeOutcome();
+          std::string outcome = questionWindow->takeOutcome();
+          SecretEntry entry = questionWindow->takeEntry();
+          const std::optional<SecretTarget> savedTo = question->secret;
           questionWindow.reset();
           question.reset();
-          note(questionOutcome == "cancelled" ? "the question was put off" : "the question was answered");
+          if (outcome != "cancelled" && savedTo) {
+            saveAnswer(*savedTo, std::move(entry), std::move(outcome));
+          } else {
+            questionOutcome = std::move(outcome);
+            note(questionOutcome == "cancelled" ? "the question was put off" : "the question was answered");
+          }
+        }
+        return 0;
+      case secretSavedMessage:
+        if (saving.joinable()) {
+          saving.join();
+          settleAnswer();
         }
         return 0;
       case lineMessage: {
@@ -508,6 +521,10 @@ class Body {
         return 0;
       case WM_DESTROY:
         questionWindow.reset();
+        if (saving.joinable()) {
+          saving.join();
+        }
+        wipe(savingOutcome);
         player.stop();
         keeper.reset();
         PostQuitMessage(0);
@@ -538,6 +555,33 @@ class Body {
 
   bool questionWaiting() const {
     return question.has_value() && !questionWindow;
+  }
+
+  // The secret is written to OpenBao away from the window's thread, which a slow or unreachable OpenBao would stall.
+  void saveAnswer(const SecretTarget& target, SecretEntry entry, std::string outcome) {
+    savingOutcome = std::move(outcome);
+    savingFailure.clear();
+    note("the question was answered; its secret is being saved to OpenBao");
+    saving = std::thread([this, target, entry = std::move(entry), notified = window]() mutable {
+      try {
+        saveSecret(target, entry);
+      } catch (const std::exception& error) {
+        savingFailure = error.what();
+      }
+      wipe(entry);
+      PostMessageW(notified, secretSavedMessage, 0, 0);
+    });
+  }
+
+  void settleAnswer() {
+    if (savingFailure.empty()) {
+      questionOutcome = std::move(savingOutcome);
+      note("the question's secret was saved to OpenBao");
+    } else {
+      questionOutcome = "failed reason=" + percentEncoded(savingFailure);
+      warn("the question's secret was not saved to OpenBao: " + savingFailure);
+    }
+    wipe(savingOutcome);
   }
 
   void openQuestion() {
@@ -670,7 +714,7 @@ class Body {
       return "ok";
     }
     if (verb == "ask") {
-      if (question || questionWindow || !questionOutcome.empty()) {
+      if (question || questionWindow || saving.joinable() || !questionOutcome.empty()) {
         throw std::runtime_error("a question is already waiting or its answer has not been taken; withdraw it first");
       }
       question = parseQuestion(rest);
@@ -683,7 +727,7 @@ class Body {
         wipe(questionOutcome);
         return reply;
       }
-      return questionWindow ? "ok open" : question ? "ok waiting" : "ok none";
+      return saving.joinable() ? "ok saving" : questionWindow ? "ok open" : question ? "ok waiting" : "ok none";
     }
     if (verb == "open" && rest.empty()) {
       if (!questionWaiting()) {
@@ -693,6 +737,9 @@ class Body {
       return "ok";
     }
     if (verb == "withdraw" && rest.empty()) {
+      if (saving.joinable()) {
+        throw std::runtime_error("the answer is being saved to OpenBao and cannot be withdrawn");
+      }
       if (!question && !questionWindow && questionOutcome.empty()) {
         throw std::runtime_error("there is no question to withdraw");
       }
@@ -1007,6 +1054,9 @@ class Body {
   std::optional<Question> question;
   std::unique_ptr<QuestionWindow> questionWindow;
   std::string questionOutcome;
+  std::thread saving;
+  std::string savingOutcome;
+  std::string savingFailure;
 };
 
 void renderStill(const Options& options) {
