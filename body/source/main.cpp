@@ -21,6 +21,7 @@
 #include "journal.h"
 #include "place.h"
 #include "pose.h"
+#include "question.h"
 #include "screen.h"
 #include "session.h"
 #include "settings.h"
@@ -51,6 +52,7 @@ struct Options {
   std::string renderLink = "ready";
   bool renderAsleep = false;
   bool renderButton = false;
+  bool renderQuestion = false;
   float renderLevel = 0.0f;
   float renderSeconds = 0.0f;
   int volume = recordedVolume;
@@ -120,6 +122,10 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
     }
     if (name == L"--button") {
       options.renderButton = true;
+      continue;
+    }
+    if (name == L"--question") {
+      options.renderQuestion = true;
       continue;
     }
     if (name == L"--turning") {
@@ -334,6 +340,9 @@ class Body {
           CloseHandle(timer);
           return exitCode;
         }
+        if (questionWindow && IsDialogMessageW(questionWindow->handle(), &message)) {
+          continue;
+        }
         TranslateMessage(&message);
         DispatchMessageW(&message);
       }
@@ -374,6 +383,14 @@ class Body {
       case buttonMessage:
         wantsPress = wParam != 0;
         return 0;
+      case questionMessage:
+        if (questionWindow) {
+          questionOutcome = questionWindow->takeOutcome();
+          questionWindow.reset();
+          question.reset();
+          note(questionOutcome == "cancelled" ? "the question was put off" : "the question was answered");
+        }
+        return 0;
       case lineMessage: {
         const std::unique_ptr<std::wstring> recording(reinterpret_cast<std::wstring*>(lParam));
         sayRecordedLine(*recording);
@@ -384,6 +401,8 @@ class Body {
         GetCursorPos(&cursor);
         if (onPowerButton(lParam)) {
           pressing = true;
+        } else if (onQuestionButton(lParam)) {
+          pressingQuestion = true;
         } else if (onKnob(lParam)) {
           turning = true;
           turnStartY = cursor.y;
@@ -460,6 +479,13 @@ class Body {
         if (pressing && onPowerButton(lParam)) {
           keeper->press();
         }
+        if (pressingQuestion && onQuestionButton(lParam)) {
+          try {
+            openQuestion();
+          } catch (const std::exception& error) {
+            warn(std::string("the question's window did not open: ") + error.what());
+          }
+        }
         ReleaseCapture();
         return 0;
       case WM_CAPTURECHANGED:
@@ -469,6 +495,7 @@ class Body {
         }
         dragging = false;
         pressing = false;
+        pressingQuestion = false;
         return 0;
       case WM_RBUTTONUP:
         showMenu();
@@ -480,6 +507,7 @@ class Body {
         }
         return 0;
       case WM_DESTROY:
+        questionWindow.reset();
         player.stop();
         keeper.reset();
         PostQuitMessage(0);
@@ -502,6 +530,29 @@ class Body {
     const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
     const float reach = powerButtonReach * pixelScale;
     return wantsPress && keeper && x * x + y * y <= reach * reach;
+  }
+
+  // A waiting question takes the eye's place as the power button does, and gives way to it.
+  bool onQuestionButton(LPARAM clientPoint) const {
+    const float x = static_cast<float>(static_cast<short>(LOWORD(clientPoint))) - buttonPoint.x;
+    const float y = static_cast<float>(static_cast<short>(HIWORD(clientPoint))) - buttonPoint.y;
+    const float reach = powerButtonReach * pixelScale;
+    return questionWaiting() && !wantsPress && x * x + y * y <= reach * reach;
+  }
+
+  bool questionWaiting() const {
+    return question.has_value() && !questionWindow;
+  }
+
+  void openQuestion() {
+    questionWindow = std::make_unique<QuestionWindow>(*question, window, !options.hidden);
+    note("the question was opened");
+  }
+
+  void note(const std::string& event) {
+    if (journal) {
+      journal->write("INFO", event);
+    }
   }
 
   bool onKnob(LPARAM clientPoint) const {
@@ -620,6 +671,39 @@ class Body {
         throw std::runtime_error("there is no power button to press");
       }
       keeper->press();
+      return "ok";
+    }
+    if (verb == "ask") {
+      if (question || questionWindow || !questionOutcome.empty()) {
+        throw std::runtime_error("a question is already waiting or its answer has not been taken; withdraw it first");
+      }
+      question = parseQuestion(rest);
+      note("a question is waiting behind the eye");
+      return "ok";
+    }
+    if (verb == "question" && rest.empty()) {
+      if (!questionOutcome.empty()) {
+        std::string reply = "ok " + questionOutcome;
+        wipe(questionOutcome);
+        return reply;
+      }
+      return questionWindow ? "ok open" : question ? "ok waiting" : "ok none";
+    }
+    if (verb == "open" && rest.empty()) {
+      if (!questionWaiting()) {
+        throw std::runtime_error(questionWindow ? "the question is already open" : "there is no question waiting");
+      }
+      openQuestion();
+      return "ok";
+    }
+    if (verb == "withdraw" && rest.empty()) {
+      if (!question && !questionWindow && questionOutcome.empty()) {
+        throw std::runtime_error("there is no question to withdraw");
+      }
+      questionWindow.reset();
+      question.reset();
+      wipe(questionOutcome);
+      note("the question was withdrawn");
       return "ok";
     }
     if (verb == "mood") {
@@ -855,6 +939,7 @@ class Body {
       Frame frame = animator.advance(elapsed, speaking ? player.level() : 0.0f);
       frame.link = link;
       frame.powerButton = wantsPress;
+      frame.question = questionWaiting();
       const bool knobWanted = overKnob || turning
         || std::chrono::duration<float>(now - lastKnobChange).count() < knobLingerSeconds;
       knobShown = knobWanted ? std::min(1.0f, knobShown + elapsed * 8.0f) : std::max(0.0f, knobShown - elapsed * 3.0f);
@@ -887,6 +972,7 @@ class Body {
   bool speaking = false;
   bool dragging = false;
   bool pressing = false;
+  bool pressingQuestion = false;
   bool wantsPress = false;
   bool turning = false;
   bool overKnob = false;
@@ -922,6 +1008,9 @@ class Body {
   int exitCode = 0;
   std::optional<Journal> journal;
   std::unique_ptr<SessionKeeper> keeper;
+  std::optional<Question> question;
+  std::unique_ptr<QuestionWindow> questionWindow;
+  std::string questionOutcome;
 };
 
 void renderStill(const Options& options) {
@@ -930,6 +1019,7 @@ void renderStill(const Options& options) {
   Frame frame = stillFrame(mood, options.renderSeconds, options.renderLevel);
   frame.link = &requireLink(options.renderLink);
   frame.powerButton = options.renderButton;
+  frame.question = options.renderQuestion;
   frame.volume = options.volume;
   frame.knobShown = options.renderTurning ? 1.0f : 0.0f;
   const UsageSettings chosen = options.settingsPath.empty() ? UsageSettings{} : readSettings(options.settingsPath).usage;

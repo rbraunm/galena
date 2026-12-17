@@ -6,6 +6,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
 from galenaClient import body, deploy, history, speech, usage
+from galenaClient import question as questions
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
 
@@ -19,7 +20,9 @@ server = MCPServer(name="galena", instructions=(
   "mood each was made from. say makes a new line with ElevenLabs, which costs credits and sends its text off this "
   "machine; the line is said once and not kept. A saved phrase followed by a new line is a good way to answer at once "
   "and then say the particular thing. savePhrase adds a short phrase that will be wanted again; long or one-off lines "
-  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. The body is a "
+  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. ask puts a question to the owner "
+  "at their desk, to offer choices or to take settings and secrets they would rather type; a secret goes to OpenBao "
+  "and never comes back. The body is a "
   "separate program; when a tool says it is not running, restartBody starts it. The ElevenLabs key is the one OpenBao "
   "holds under services/elevenlabs/api."))
 
@@ -27,7 +30,8 @@ server = MCPServer(name="galena", instructions=(
 def attempt(action):
   try:
     return action()
-  except (body.BodyError, deploy.DeployError, PhraseError, VoiceError, SecretStoreError, ValueError, OSError) as error:
+  except (body.BodyError, deploy.DeployError, PhraseError, questions.QuestionError, VoiceError, SecretStoreError, ValueError,
+      OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -118,6 +122,41 @@ def gesture(name: str) -> str:
 def stopSpeaking() -> str:
   """Cuts off the line being spoken, drops the lines waiting behind it, and returns the body's status."""
   return bodyStatusAfter("stop")
+
+
+@server.tool()
+def ask(question: str, choices: list[str], fields: list[dict] | None = None, detail: str = "", secretPath: str = "",
+    secretNotes: dict[str, str] | None = None, replaceSecret: bool = False, waitSeconds: int = 300) -> dict:
+  """Asks the owner something at their desk: a question mark takes Galena's eye, and the question's window opens only
+  when they click it, so say aloud that there is a question. Use it to offer them choices, or to ask for settings,
+  names or secrets they would rather type than say in chat. question is the heading; detail is optional text under it.
+  choices are the buttons (one or more); "Not now" is always offered besides them and answers cancelled. fields are
+  inputs, each {"name", "label", "kind"} with kind text, secret (typed hidden) or pick (a list: "options", a list of
+  words), and optionally "initial" (not for a secret) and "required" (true by default; the buttons stay off until every
+  required field has an answer). A question with a secret field offers one choice, and its answer goes to OpenBao at
+  secretPath (such as services/atlassian/api): every answered field by its name, plus secretNotes (such as
+  {"expiresAt": "2027-12-16", "comment": "..."}). The secret never comes back here. An entry already at secretPath is
+  refused before asking unless replaceSecret. One question is up at a time. Waits up to waitSeconds (0 to 1500) and
+  returns {"state": "answered", "choice", "values" (the fields that are not secret), and "saved" and "secretFields"
+  when a secret was stored}, {"state": "cancelled"}, or the state "waiting" (not yet opened) or "open" when the time
+  ran out; then awaitAnswer waits again and withdrawQuestion takes it down."""
+  return attempt(lambda: questions.ask(question, choices, fields or (), detail, secretPath, secretNotes, replaceSecret,
+    waitSeconds))
+
+
+@server.tool()
+def awaitAnswer(waitSeconds: int = 300) -> dict:
+  """Waits again, up to waitSeconds (0 to 1500), for the answer to the question already up, and returns as ask does."""
+  return attempt(lambda: questions.awaitAnswer(waitSeconds))
+
+
+@server.tool()
+def withdrawQuestion() -> str:
+  """Takes down the question that is up, closing its window if it is open, without an answer."""
+  def withdraw():
+    questions.withdraw()
+    return "withdrawn"
+  return attempt(withdraw)
 
 
 @server.tool()

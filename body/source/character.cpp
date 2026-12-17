@@ -369,6 +369,21 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
   painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
 }
 
+// A question waiting to be opened takes the eye's place the same way: a disc with a question mark, in a slow blue halo
+// (the link's colour belongs to the session).
+void drawQuestionButton(Painter& painter, const Frame& frame) {
+  const D2D1_POINT_2F center = D2D1::Point2F(eyeX, eyeY);
+  const float pulse = 0.55f + 0.45f * std::sin(frame.seconds * 3.0f);
+  painter.ellipse(center, 27.0f, 27.0f, calmLight, 0.4f * pulse);
+  painter.ellipse(center, 20.0f, 20.0f, outlineColor);
+  painter.ellipse(center, 15.5f, 15.5f, shellColor);
+  painter.curve(D2D1::Point2F(eyeX - 5.5f, eyeY - 5.0f), D2D1::Point2F(eyeX - 5.5f, eyeY - 13.0f), D2D1::Point2F(eyeX + 6.5f, eyeY - 13.0f),
+    D2D1::Point2F(eyeX + 5.5f, eyeY - 5.5f), outlineColor, 3.5f);
+  painter.curve(D2D1::Point2F(eyeX + 5.5f, eyeY - 5.5f), D2D1::Point2F(eyeX + 4.5f, eyeY - 1.0f), D2D1::Point2F(eyeX, eyeY - 1.0f),
+    D2D1::Point2F(eyeX, eyeY + 3.5f), outlineColor, 3.5f);
+  painter.ellipse(D2D1::Point2F(eyeX, eyeY + 9.0f), 2.3f, 2.3f, outlineColor);
+}
+
 // The knob turns through 270 degrees with 100, the voice as recorded, straight up at the tick.
 void drawKnob(Painter& painter, const Frame& frame) {
   const D2D1_POINT_2F center = D2D1::Point2F(knobX, knobY);
@@ -756,6 +771,10 @@ void drawVoicePill(Painter& painter, const Lettering& lettering, const Frame& fr
 void drawEye(Painter& painter, const Frame& frame) {
   if (frame.powerButton) {
     drawPowerButton(painter, frame);
+    return;
+  }
+  if (frame.question) {
+    drawQuestionButton(painter, frame);
     return;
   }
   const D2D1_POINT_2F eye = D2D1::Point2F(eyeX + frame.gazeX, eyeY + frame.gazeY);

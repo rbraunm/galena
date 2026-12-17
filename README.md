@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), questions to the owner (`question.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -29,6 +29,9 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
+| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk: a question mark takes the eye's place and the question opens when they click it. It offers choices, takes typed, hidden or picked answers, and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
+| `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
+| `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
 | `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
 
@@ -147,6 +150,26 @@ layered with an all but invisible mask of what the last frame drew, read back fr
 by pixel: the pointer is caught where Galena is drawn and passes through everywhere else. A hidden body draws nothing;
 `--render` draws in software.
 
+### Questions
+
+A client asks the owner something with `ask`. A question mark takes the eye's place, in a slow blue halo, and nothing
+opens until it is clicked; the power button, when it is shown, comes first. The click opens the question's window
+beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is the one window the
+body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
+the body, so when it closes the keyboard goes back to the window the person was in.
+
+- **Fields** are typed (`text`), typed hidden (`secret`) or picked from a list (`pick`). The choice buttons stay off
+  until every required field has an answer. **Not now**, or closing the window, answers cancelled.
+- **A secret never comes back to the session.** A question with a secret field offers one choice; its answer is
+  written to OpenBao at `secretPath`, every answered field by its name plus `secretNotes` (an expiry date, a comment),
+  and `ask` returns only where it went and which fields were secret. An entry already at that path is refused before
+  the question goes up unless `replaceSecret`. The body clears what was typed in a secret field when the window closes,
+  and hands its answer over once.
+- **One question is up at a time.** `ask` waits up to `waitSeconds` (at most 1500); a question not answered by then
+  stays up, `awaitAnswer` waits again and `withdrawQuestion` takes it down. A body that restarts drops its question. A
+  secret answered to a question the current tools did not ask (they were reloaded in between) is dropped, since where
+  it should go is not known.
+
 ### Volume knob
 
 A small knob on the side of the head sets the loudness of Galena's voice alone, apart from the system's volume and
@@ -249,7 +272,7 @@ can hover while Galena hops.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the question mark, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
@@ -270,6 +293,10 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
 | `press` | `ok` | presses the power button, as a click on it does |
+| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>...` | `ok` | puts a question behind the eye; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices |
+| `question` | `ok <none, waiting, open, cancelled, or answered choice=<words> field=<name>,<kind>,<value>...>` | where the question is; an answer, or cancelled, is handed over once and then the question is gone |
+| `open` | `ok` | opens the waiting question, as a click on it does |
+| `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken |
 | `mood <name>` | `ok` | sets the resting mood |
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |
