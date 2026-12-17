@@ -152,7 +152,7 @@ by pixel: the pointer is caught where Galena is drawn and passes through everywh
 
 ### Questions
 
-A client asks the owner something with `ask`. A letter stands up out of a slot in the top of Galena's head, sealed in
+A client asks the owner something with `ask`. A letter stands up out of a slot cut just inside the top of Galena's face, sealed in
 blue, clear of the bird's perch, and nothing opens until it is clicked. The click opens the question's window
 beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
 dark theme Windows uses for apps, as it was when the window opened. It is the one window the

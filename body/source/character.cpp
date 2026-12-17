@@ -30,9 +30,9 @@ constexpr float knobX = 341.0f;
 constexpr float knobY = 206.0f;
 constexpr float knobRadius = 15.0f;
 constexpr float letterX = 238.0f;
-constexpr float letterHalfWidth = 30.0f;
-constexpr float letterHeight = 40.0f;
-constexpr float slotY = 56.0f;
+constexpr float letterHalfWidth = 32.0f;
+constexpr float letterHeight = 44.0f;
+constexpr float slotY = 78.0f;
 constexpr float ledX = 341.0f;
 constexpr std::array<float, usageLightCount> ledYs = {121.0f, 158.0f};
 const std::array<std::wstring, usageLightCount> ledLabels = {L"Week ", L"Fable "};
@@ -374,19 +374,18 @@ void drawPowerButton(Painter& painter, const Frame& frame) {
   painter.line({D2D1::Point2F(eyeX, eyeY - 12.0f), D2D1::Point2F(eyeX, eyeY - 4.0f)}, outlineColor, 3.5f);
 }
 
-// A question waiting to be opened is a letter standing up out of a slot in the top of the head, its seal in blue (the
-// link's colour belongs to the session). It stands clear of the bird's perch.
-void drawLetter(Painter& painter, ID2D1RenderTarget* target, const D2D1::Matrix3x2F& headWorld) {
+// A question waiting to be opened is a letter standing up out of a slot cut into the face just inside its top edge, its
+// seal in blue (the link's colour belongs to the session). It stands clear of the bird's perch.
+void drawLetter(Painter& painter) {
   const float left = letterX - letterHalfWidth;
   const float right = letterX + letterHalfWidth;
   const float top = slotY - letterHeight;
-  target->SetTransform(D2D1::Matrix3x2F::Rotation(-5.0f, D2D1::Point2F(letterX, slotY)) * headWorld);
-  painter.box(left, top, right, slotY - 2.0f, 4.0f, paperColor, 5.0f);
-  painter.line({D2D1::Point2F(left + 5.0f, top + 5.0f), D2D1::Point2F(letterX, top + 22.0f), D2D1::Point2F(right - 5.0f, top + 5.0f)},
-    outlineColor, 3.0f);
-  painter.ellipse(D2D1::Point2F(letterX, top + 22.0f), 5.5f, 5.5f, calmLight);
-  target->SetTransform(headWorld);
-  painter.line({D2D1::Point2F(letterX - letterHalfWidth - 9.0f, slotY), D2D1::Point2F(letterX + letterHalfWidth + 9.0f, slotY)}, outlineColor, 10.0f);
+  painter.roundedFill(left - 8.0f, slotY - 5.0f, right + 8.0f, slotY + 5.0f, 5.0f, outlineColor);
+  painter.box(left, top, right, slotY, 5.0f, paperColor, 7.0f);
+  painter.line({D2D1::Point2F(left + 6.0f, top + 7.0f), D2D1::Point2F(letterX, top + 22.0f), D2D1::Point2F(right - 6.0f, top + 7.0f)},
+    outlineColor, 5.0f);
+  painter.ellipse(D2D1::Point2F(letterX, top + 22.0f), 6.0f, 6.0f, calmLight);
+  painter.line({D2D1::Point2F(left - 4.0f, slotY + 2.0f), D2D1::Point2F(right + 4.0f, slotY + 2.0f)}, outlineColor, 7.0f);
 }
 
 // The knob turns through 270 degrees with 100, the voice as recorded, straight up at the tick.
@@ -882,7 +881,7 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   drawEye(painter, frame);
   drawKnob(painter, frame);
   if (frame.question) {
-    drawLetter(painter, target, head * world);
+    drawLetter(painter);
   }
   if (frame.pets.voice.used) {
     drawVoicePet(target, painter, frame, head * world);
