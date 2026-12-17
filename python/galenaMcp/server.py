@@ -20,9 +20,9 @@ server = MCPServer(name="galena", instructions=(
   "mood each was made from. say makes a new line with ElevenLabs, which costs credits and sends its text off this "
   "machine; the line is said once and not kept. A saved phrase followed by a new line is a good way to answer at once "
   "and then say the particular thing. savePhrase adds a short phrase that will be wanted again; long or one-off lines "
-  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. ask puts a question to the owner "
-  "at their desk, to offer choices or to take settings and secrets they would rather type; a secret goes to OpenBao "
-  "and never comes back. The body is a "
+  "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. ask is only for what must not pass "
+  "through chat: a secret the owner types, which goes to OpenBao and never comes back, or something secured to show "
+  "them. Feedback, choices and settings are asked in chat. The body is a "
   "separate program; when a tool says it is not running, restartBody starts it. The ElevenLabs key is the one OpenBao "
   "holds under services/elevenlabs/api."))
 
@@ -128,8 +128,8 @@ def stopSpeaking() -> str:
 def ask(question: str, choices: list[str], fields: list[dict] | None = None, detail: str = "", secretPath: str = "",
     secretNotes: dict[str, str] | None = None, replaceSecret: bool = False, waitSeconds: int = 300) -> dict:
   """Asks the owner something at their desk: a letter stands up out of a slot in Galena's head, and the question's
-  window opens only when they click it, so say aloud that there is a question. Use it to offer them choices, or to ask for settings,
-  names or secrets they would rather type than say in chat. question is the heading; detail is optional text under it.
+  window opens only when they click it, so say aloud that there is a question. Use it only when the input or what is shown must be
+  secured and kept out of chat; feedback, choices and settings are asked in chat, not here. question is the heading; detail is optional text under it.
   choices are the buttons (one or more); "Not now" is always offered besides them and answers cancelled. fields are
   inputs, each {"name", "label", "kind"} with kind text, secret (typed hidden) or pick (a list: "options", a list of
   words), and optionally "initial" (not for a secret) and "required" (true by default; the buttons stay off until every

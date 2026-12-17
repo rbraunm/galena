@@ -152,7 +152,8 @@ by pixel: the pointer is caught where Galena is drawn and passes through everywh
 
 ### Questions
 
-A client asks the owner something with `ask`. A letter comes sideways out of a slot cut just inside the top of Galena's face, sealed in
+A client asks the owner something with `ask`, only when it must be kept out of chat: secured input such as a
+secret, or something secured to show them. Feedback, choices and settings are asked in chat. A letter comes sideways out of a slot cut just inside the top of Galena's face, sealed in
 blue, clear of the bird's perch, and nothing opens until it is clicked. The click opens the question's window
 beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
 dark theme Windows uses for apps, as it was when the window opened. It is the one window the
@@ -294,7 +295,7 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
 | `press` | `ok` | presses the power button, as a click on it does |
-| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>...` | `ok` | puts a question behind the eye; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices |
+| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>...` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices |
 | `question` | `ok <none, waiting, open, cancelled, or answered choice=<words> field=<name>,<kind>,<value>...>` | where the question is; an answer, or cancelled, is handed over once and then the question is gone |
 | `open` | `ok` | opens the waiting question, as a click on it does |
 | `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken |
