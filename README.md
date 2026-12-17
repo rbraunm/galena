@@ -29,7 +29,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `setMood(mood)` | sets the mood the body rests in between lines |
 | `gesture(name)` | plays one short movement |
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
-| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk: a letter stands up out of a slot in Galena's head and the question opens when they click it. It offers choices, takes typed, hidden or picked answers, and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
+| `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers and puts secret answers in OpenBao without returning them (see [Questions](#questions)) |
 | `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
 | `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
@@ -153,8 +153,9 @@ by pixel: the pointer is caught where Galena is drawn and passes through everywh
 ### Questions
 
 A client asks the owner something with `ask`, only when it must be kept out of chat: secured input such as a
-secret, or something secured to show them. Feedback, choices and settings are asked in chat. A letter comes sideways out of a slot cut just inside the top of Galena's face, sealed in
-blue, clear of the bird's perch, and nothing opens until it is clicked. The click opens the question's window
+secret, or something secured to show them. Feedback, choices and settings are asked in chat. A letter comes sideways
+out of a slot cut just inside the top of Galena's face, flap to the left and sealed in blue, clear of the bird's perch,
+and nothing opens until it is clicked. The click opens the question's window
 beside Galena: its heading and words, its fields, a button for each choice and **Not now**. It is drawn in the light or
 dark theme Windows uses for apps, as it was when the window opened. It is the one window the
 body opens that takes the keyboard, and it has the right to because the person's click asked for it. It is not owned by
