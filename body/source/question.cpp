@@ -76,6 +76,18 @@ bool isName(const std::string& name) {
     [](char letter) { return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z') || (letter >= '0' && letter <= '9'); });
 }
 
+std::pair<std::string, std::string> parseNote(const std::string& value) {
+  const std::vector<std::string> parts = split(value, ',');
+  if (parts.size() != 2) {
+    throw std::runtime_error("a note for the secret is name,words");
+  }
+  std::pair<std::string, std::string> note{percentDecoded(parts[0]), percentDecoded(parts[1])};
+  if (note.first.empty()) {
+    throw std::runtime_error("a note for the secret needs a name");
+  }
+  return note;
+}
+
 QuestionField parseField(const std::string& value) {
   const std::vector<std::string> parts = split(value, ',');
   if (parts.size() < 5) {
@@ -174,6 +186,8 @@ Question parseQuestion(const std::string& spec) {
   bool hasTitle = false;
   bool hasDetail = false;
   std::set<std::string> names;
+  SecretTarget target;
+  std::optional<bool> replace;
   for (const std::string& word : split(spec, ' ')) {
     const std::size_t equals = word.find('=');
     if (equals == std::string::npos || equals == 0) {
@@ -208,8 +222,27 @@ Question parseQuestion(const std::string& spec) {
         throw std::runtime_error("the choice \"" + choice + "\" is offered twice");
       }
       question.choices.push_back(choice);
+    } else if (key == "store" || key == "login" || key == "path") {
+      std::string& kept = key == "store" ? target.address : key == "login" ? target.login : target.path;
+      if (!kept.empty()) {
+        throw std::runtime_error("a question has at most one " + key);
+      }
+      kept = percentDecoded(value);
+      if (kept.empty()) {
+        throw std::runtime_error("a question's " + key + " has words");
+      }
+    } else if (key == "note") {
+      question.notes.push_back(parseNote(value));
+      if (!names.insert(question.notes.back().first).second) {
+        throw std::runtime_error("two fields or notes are named " + question.notes.back().first);
+      }
+    } else if (key == "replace") {
+      if (replace || (value != "0" && value != "1")) {
+        throw std::runtime_error("a question's replace is 0 or 1, given once");
+      }
+      replace = value == "1";
     } else {
-      throw std::runtime_error("unknown question word \"" + key + "\"; known: title,detail,field,choice");
+      throw std::runtime_error("unknown question word \"" + key + "\"; known: title,detail,field,choice,store,login,path,note,replace");
     }
   }
   if (question.title.empty()) {
@@ -221,12 +254,25 @@ Question parseQuestion(const std::string& spec) {
   if (question.fields.size() > mostFields) {
     throw std::runtime_error("a question has at most " + std::to_string(mostFields) + " fields");
   }
+  const bool asksSecret = std::any_of(question.fields.begin(), question.fields.end(), [](const QuestionField& field) { return field.kind == "secret"; });
+  const bool saysWhere = !target.address.empty() || !target.login.empty() || !target.path.empty() || !question.notes.empty() || replace;
+  if (!asksSecret) {
+    if (saysWhere) {
+      throw std::runtime_error("store, login, path, note and replace go with a secret field");
+    }
+    return question;
+  }
+  if (target.address.empty() || target.login.empty() || target.path.empty()) {
+    throw std::runtime_error("a question with a secret field names the store, login and path its answer is saved to");
+  }
+  if (question.choices.size() != 1) {
+    throw std::runtime_error("a question with a secret field offers one choice, the one that saves it");
+  }
+  checkSecretAddress(target.address);
+  checkSecretPath(target.path);
+  target.replace = replace.value_or(false);
+  question.secret = target;
   return question;
-}
-
-void wipe(std::string& text) {
-  SecureZeroMemory(text.data(), text.size());
-  text.clear();
 }
 
 QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown) : question(asked), bodyWindow(notified) {
@@ -345,6 +391,13 @@ QuestionWindow::~QuestionWindow() {
   DeleteObject(backgroundBrush);
   DeleteObject(fieldBrush);
   wipe(outcome);
+  wipe(entry);
+}
+
+SecretEntry QuestionWindow::takeEntry() {
+  SecretEntry taken = std::move(entry);
+  entry.clear();
+  return taken;
 }
 
 std::string QuestionWindow::takeOutcome() {
@@ -568,9 +621,21 @@ void QuestionWindow::finish(int choice) {
   } else {
     outcome = "answered choice=" + percentEncoded(question.choices[static_cast<std::size_t>(choice)]);
     for (std::size_t index = 0; index < question.fields.size(); ++index) {
+      const QuestionField& field = question.fields[index];
       std::string value = fieldValue(index);
-      outcome += " field=" + question.fields[index].name + "," + question.fields[index].kind + "," + percentEncoded(value);
+      if (field.kind == "secret") {
+        outcome += " secret=" + field.name;
+      } else {
+        outcome += " field=" + field.name + "," + field.kind + "," + percentEncoded(value);
+      }
+      if (question.secret && !value.empty()) {
+        entry.emplace_back(field.name, value);
+      }
       wipe(value);
+    }
+    if (question.secret) {
+      entry.insert(entry.end(), question.notes.begin(), question.notes.end());
+      outcome += " saved=" + percentEncoded(question.secret->path);
     }
   }
   for (std::size_t index = 0; index < question.fields.size(); ++index) {

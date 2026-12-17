@@ -170,15 +170,17 @@ the body, so when it closes the keyboard goes back to the window the person was 
 
 - **Fields** are typed (`text`), typed hidden (`secret`) or picked from a list (`pick`). The choice buttons stay off
   until every required field has an answer. **Not now**, or closing the window, answers cancelled.
-- **A secret never comes back to the session.** A question with a secret field offers one choice; its answer is
-  written to OpenBao at `secretPath`, every answered field by its name plus `secretNotes` (an expiry date, a comment),
-  and `ask` returns only where it went and which fields were secret. An entry already at that path is refused before
-  the question goes up unless `replaceSecret`. The body clears what was typed in a secret field when the window closes,
-  and hands its answer over once.
+- **A secret never leaves the body except to OpenBao.** A question with a secret field offers one choice, and the
+  tools tell the body where its answer goes: OpenBao's address, the AppRole login Windows Credential Manager keeps for
+  it, and `secretPath`. On that choice the body itself logs in with that AppRole and writes every answered field by its
+  name, plus `secretNotes` (an expiry date, a comment), to that path. The pipe carries only the choice, the fields that
+  are not secret, which fields were secret and where they went, so nothing that reads the pipe, the tools or the
+  session ever holds a secret. An entry already at that path is refused before the question goes up, and the write is
+  check-and-set, so one that appears while the question is up is not overwritten either, unless `replaceSecret`. A
+  secret OpenBao does not take is not kept: `ask` says why, and it has to be asked for again. The body clears what was
+  typed when the window closes and what it sent once it is sent.
 - **One question is up at a time.** `ask` waits up to `waitSeconds` (at most 1500); a question not answered by then
-  stays up, `awaitAnswer` waits again and `withdrawQuestion` takes it down. A body that restarts drops its question. A
-  secret answered to a question the current tools did not ask (they were reloaded in between) is dropped, since where
-  it should go is not known.
+  stays up, `awaitAnswer` waits again and `withdrawQuestion` takes it down. A body that restarts drops its question.
 
 ### Volume knob
 
@@ -304,7 +306,7 @@ moves to the new default and carries on from where it was.
 ### Commands
 
 The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers each with one line, `ok` (and a value) or
-`error <reason>`.
+`error <reason>`. Only the account the body runs as may open the pipe, and only from this machine.
 
 | Command | Answer | Does |
 |---|---|---|
@@ -313,10 +315,10 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
 | `press` | `ok` | presses the power button, as a click on it does |
-| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>...` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices |
-| `question` | `ok <none, waiting, open, cancelled, or answered choice=<words> field=<name>,<kind>,<value>...>` | where the question is; an answer, or cancelled, is handed over once and then the question is gone |
+| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>... [store=<address> login=<credential> path=<path> [note=<name>,<words>]... [replace=1]]` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices. A question with a secret field takes one choice and names where its answer is saved: OpenBao's `https://` address (or `http://127.0.0.1`, which never leaves the machine), the Credential Manager entry holding the AppRole login, the entry's path, notes saved beside it, and `replace=1` to write over an entry already there |
+| `question` | `ok <none, waiting, open, saving, cancelled, answered choice=<words> field=<name>,<kind>,<value>... [secret=<name>... saved=<path>], or failed reason=<words>>` | where the question is; an answer, cancelled, or a secret OpenBao did not take, is handed over once and then the question is gone. No secret's value is ever in it |
 | `open` | `ok` | opens the waiting question, as a click on it does |
-| `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken |
+| `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken; refused while a secret is being saved |
 | `mood <name>` | `ok` | sets the resting mood |
 | `gesture <name>` | `ok` | plays a movement |
 | `say <mood> <path>` | `ok <milliseconds>` | plays a WAV file (16-bit mono PCM, 8 to 48 kHz) acting the mood, after any line already playing |

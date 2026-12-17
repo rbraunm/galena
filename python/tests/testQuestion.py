@@ -9,6 +9,7 @@ from ctypes import wintypes
 from galenaClient import body, question
 from picture import Picture
 from runningBody import RunningBody, bodyProgram
+from standInOpenBao import StandInOpenBao
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 user32.SendMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
@@ -32,20 +33,6 @@ comboSelectionChanged = 1
 cancelID = 2
 firstFieldID = 100
 firstChoiceID = 200
-
-
-class StandInStore:
-  """OpenBao, stood in for: what is already held, and what was written."""
-
-  def __init__(self, held=()):
-    self.held = set(held)
-    self.written = {}
-
-  def has(self, path):
-    return path in self.held
-
-  def write(self, path, fields):
-    self.written[path] = dict(fields)
 
 
 class QuestionWindow:
@@ -109,7 +96,15 @@ class Questions(unittest.TestCase):
     self.addCleanup(self.body.close)
     self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     self.addCleanup(self.pool.shutdown)
-    question.pending = None
+
+  def openBao(self, **keywords):
+    standIn = StandInOpenBao(**keywords)
+    self.addCleanup(standIn.close)
+    return standIn
+
+  def secretAsked(self, store, path="services/example/api", **keywords):
+    return self.asking("Token", ["Save"], fields=[{"name": "password", "label": "Token", "kind": "secret"}], secretPath=path,
+      store=store, waitSeconds=20, **keywords)
 
   def asking(self, *arguments, **keywords):
     """The answer to ask, run as the tool runs it, while the test works the window."""
@@ -161,7 +156,7 @@ class Questions(unittest.TestCase):
     self.assertEqual(asked.result(10), {"state": "answered", "choice": "Save", "values": {"site": "example", "note": "", "plan": "free"}})
 
   def testASecretGoesToOpenBaoWithTheNotesAndNeverComesBack(self):
-    store = StandInStore()
+    store = self.openBao()
     token = "ATATT3xFfGF0-not-a-real-token"
     asked = self.asking("Atlassian API token", ["Save to OpenBao"], waitSeconds=20, secretPath="services/atlassian/api",
       secretNotes={"expiresAt": "2027-12-16"}, store=store, fields=[
@@ -177,9 +172,59 @@ class Questions(unittest.TestCase):
       "saved": "services/atlassian/api", "secretFields": ["password"]})
     self.assertNotIn(token, repr(answer))
     self.assertEqual(store.written, {"services/atlassian/api": {"username": "someone@example.com", "password": token, "expiresAt": "2027-12-16"}})
+    self.assertEqual([body.get("options") for path, body, sent in store.requests if path.startswith("/v1/secret/")], [{"cas": 0}])
+
+  def testTheBodySavesTheSecretItselfAndThePipeCarriesOnlyItsName(self):
+    store = self.openBao()
+    self.body.send(f"ask title=Token field=secret,password,Token,,1 choice=Save store={question.encoded(store.address)} "
+      f"login={question.encoded(store.appRoleTarget)} path=services%2Fexample%2Fapi")
+    window = self.opened()
+    window.type(0, "hunter2-not-real")
+    window.click(firstChoiceID)
+    reply = self.body.within(10, "question", "answered choice=Save secret=password saved=services%2Fexample%2Fapi")
+    self.assertEqual(reply, "answered choice=Save secret=password saved=services%2Fexample%2Fapi")
+    self.assertEqual(store.written, {"services/example/api": {"password": "hunter2-not-real"}})
+    self.assertEqual(self.body.send("question"), "none")
+
+  def testAnEntryThatAppearsWhileTheQuestionIsUpIsNotOverwritten(self):
+    store = self.openBao()
+    asked = self.secretAsked(store)
+    store.held.add("services/example/api")
+    window = self.opened()
+    window.type(0, "late")
+    window.click(firstChoiceID)
+    with self.assertRaises(question.QuestionError) as raised:
+      asked.result(10)
+    self.assertEqual(str(raised.exception), "the secret was not saved to OpenBao, and has to be asked for again: OpenBao did not take "
+      'services/example/api (400): "check-and-set parameter did not match the current version"')
+    self.assertEqual(store.written, {})
+    self.assertEqual(self.body.send("question"), "none")
+
+  def testARefusedLoginSavesNothingAndSaysWhy(self):
+    store = self.openBao(loginSecret="not the secret OpenBao takes")
+    asked = self.secretAsked(store)
+    window = self.opened()
+    window.type(0, "refused")
+    window.click(firstChoiceID)
+    with self.assertRaises(question.QuestionError) as raised:
+      asked.result(10)
+    self.assertEqual(str(raised.exception), "the secret was not saved to OpenBao, and has to be asked for again: OpenBao refused the "
+      f'AppRole login {store.appRoleTarget} (400): "invalid role or secret ID"')
+    self.assertEqual(store.written, {})
+
+  def testAnOpenBaoThatStumblesIsTriedAgain(self):
+    store = self.openBao(failures=[502])
+    asked = self.secretAsked(store)
+    window = self.opened()
+    window.type(0, "steady")
+    window.click(firstChoiceID)
+    self.assertEqual(asked.result(15)["saved"], "services/example/api")
+    self.assertEqual([path for path, body, sent in store.requests], ["/v1/auth/approle/login", "/v1/auth/approle/login",
+      "/v1/secret/data/services/example/api"])
+    self.assertEqual(store.written, {"services/example/api": {"password": "steady"}})
 
   def testAnEntryAlreadyInOpenBaoIsRefusedBeforeAsking(self):
-    store = StandInStore(held={"services/atlassian/api"})
+    store = self.openBao(held={"services/atlassian/api"})
     with self.assertRaises(question.QuestionError) as raised:
       question.ask("Token", ["Save"], fields=[{"name": "password", "label": "Token", "kind": "secret"}],
         secretPath="services/atlassian/api", store=store, pipe=self.body.pipe)
@@ -187,7 +232,7 @@ class Questions(unittest.TestCase):
     self.assertEqual(self.body.send("question"), "none")
 
   def testReplaceSecretWritesOverTheEntry(self):
-    store = StandInStore(held={"services/atlassian/api"})
+    store = self.openBao(held={"services/atlassian/api"})
     asked = self.asking("Token", ["Save"], fields=[{"name": "password", "label": "Token", "kind": "secret"}],
       secretPath="services/atlassian/api", replaceSecret=True, store=store, waitSeconds=20)
     window = self.opened()
@@ -195,6 +240,7 @@ class Questions(unittest.TestCase):
     window.click(firstChoiceID)
     self.assertEqual(asked.result(10)["saved"], "services/atlassian/api")
     self.assertEqual(store.written, {"services/atlassian/api": {"password": "new"}})
+    self.assertEqual([body.get("options") for path, body, sent in store.requests if path.startswith("/v1/secret/")], [None])
 
   def testNotNowAnswersCancelled(self):
     asked = self.asking("Shall I?", ["Yes"], waitSeconds=20)
@@ -204,14 +250,13 @@ class Questions(unittest.TestCase):
     self.assertEqual(self.body.send("question"), "none")
 
   def testClosingTheWindowAnswersCancelledAndKeepsNoSecret(self):
-    store = StandInStore()
-    asked = self.asking("Token", ["Save"], fields=[{"name": "password", "label": "Token", "kind": "secret"}],
-      secretPath="services/example/api", store=store, waitSeconds=20)
+    store = self.openBao()
+    asked = self.secretAsked(store)
     window = self.opened()
     window.type(0, "typed but not saved")
     user32.SendMessageW(window.window, close, 0, 0)
     self.assertEqual(asked.result(10), {"state": "cancelled"})
-    self.assertEqual(store.written, {})
+    self.assertEqual(store.requests, [])
 
   def testTheQuestionOutlastsTheWaitUntilItIsAnsweredOrWithdrawn(self):
     self.assertEqual(question.ask("Later?", ["Yes"], waitSeconds=0, pipe=self.body.pipe),
@@ -230,17 +275,6 @@ class Questions(unittest.TestCase):
     self.opened().click(firstChoiceID + 1)
     self.assertEqual(question.awaitAnswer(5, pipe=self.body.pipe), {"state": "answered", "choice": "No", "values": {}})
 
-  def testASecretAnsweredToAQuestionThisWorkerDidNotAskIsDropped(self):
-    self.body.send("ask title=Token field=secret,password,Token,,1 choice=Save")
-    window = self.opened()
-    window.type(0, "orphaned")
-    window.click(firstChoiceID)
-    with self.assertRaises(question.QuestionError) as raised:
-      question.awaitAnswer(5, pipe=self.body.pipe)
-    self.assertIn("this worker did not ask it", str(raised.exception))
-    self.assertNotIn("orphaned", str(raised.exception))
-    self.assertEqual(self.body.send("question"), "none")
-
   def testOneQuestionIsUpAtATime(self):
     self.body.send("ask title=First choice=OK")
     self.assertEqual(self.refusal("ask title=Second choice=OK"),
@@ -255,6 +289,16 @@ class Questions(unittest.TestCase):
       'the pick plan starts on "gold", which is not one of its options')
     self.assertEqual(self.refusal("ask title=Hi there choice=OK"), 'ask takes key=value words; "there" is not one')
     self.assertEqual(self.refusal("ask title=Hi%2 choice=OK"), 'a question\'s words are percent-encoded; "Hi%2" is not')
+    self.assertEqual(self.refusal("ask title=Hi field=secret,password,Token,,1 choice=OK"),
+      "a question with a secret field names the store, login and path its answer is saved to")
+    self.assertEqual(self.refusal("ask title=Hi choice=OK path=services%2Fx"), "store, login, path, note and replace go with a secret field")
+    where = "login=galenaTest%2Fx path=services%2Fx"
+    self.assertEqual(self.refusal(f"ask title=Hi field=secret,password,Token,,1 choice=OK store=http%3A%2F%2Fexample.com {where}"),
+      'the secret store\'s address must be https://, got "http://example.com"')
+    self.assertEqual(self.refusal(f"ask title=Hi field=secret,password,Token,,1 choice=OK choice=Other store=https%3A%2F%2Fbao {where}"),
+      "a question with a secret field offers one choice, the one that saves it")
+    self.assertEqual(self.refusal("ask title=Hi field=secret,password,Token,,1 choice=OK store=https%3A%2F%2Fbao login=x path=services%2Fx%20y"),
+      '"services/x y" is not a secret path (letters, digits, . _ - separated by /)')
     self.assertEqual(self.body.send("question"), "none")
 
   def testOpenAndWithdrawNeedAQuestion(self):
@@ -278,7 +322,7 @@ class Questions(unittest.TestCase):
     for keywords, reason in cases:
       arguments = {"choices": ["OK"], **keywords}
       with self.subTest(reason=reason), self.assertRaises(ValueError) as raised:
-        question.ask("Hi", store=StandInStore(), pipe=self.body.pipe, **arguments)
+        question.ask("Hi", pipe=self.body.pipe, **arguments)
       self.assertEqual(str(raised.exception), reason)
     self.assertEqual(self.body.send("question"), "none")
 

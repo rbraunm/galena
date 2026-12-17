@@ -1,11 +1,69 @@
+import ctypes
 import os
 import struct
 import subprocess
 import tempfile
 import unittest
+from ctypes import wintypes
 
 from galenaClient import body
 from runningBody import RunningBody, bodyProgram, testOptions, writeTone
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+  wintypes.HANDLE]
+kernel32.CreateFileW.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+advapi32.GetSecurityInfo.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
+  ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
+advapi32.GetSecurityInfo.restype = wintypes.DWORD
+advapi32.GetAclInformation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, wintypes.DWORD, ctypes.c_int]
+advapi32.GetAce.argtypes = [ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p)]
+advapi32.ConvertSidToStringSidW.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR)]
+ctypes.windll.kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+
+
+class AclSize(ctypes.Structure):
+  _fields_ = [("AceCount", wintypes.DWORD), ("AclBytesInUse", wintypes.DWORD), ("AclBytesFree", wintypes.DWORD)]
+
+
+def pipeAccess(pipe):
+  """Who the pipe lets in, as (ACE type, access mask, SID) for every entry of its DACL."""
+  handle = kernel32.CreateFileW(rf"\\.\pipe\{pipe}", 0x80000000 | 0x40000000, 0, None, 3, 0, None)
+  if handle == wintypes.HANDLE(-1).value:
+    raise ctypes.WinError(ctypes.get_last_error())
+  descriptor = ctypes.c_void_p()
+  try:
+    dacl = ctypes.c_void_p()
+    failed = advapi32.GetSecurityInfo(handle, 6, 4, None, None, ctypes.byref(dacl), None, ctypes.byref(descriptor))
+    if failed:
+      raise ctypes.WinError(failed)
+    size = AclSize()
+    if not advapi32.GetAclInformation(dacl, ctypes.byref(size), ctypes.sizeof(size), 2):
+      raise ctypes.WinError(ctypes.get_last_error())
+    entries = []
+    for index in range(size.AceCount):
+      ace = ctypes.c_void_p()
+      if not advapi32.GetAce(dacl, index, ctypes.byref(ace)):
+        raise ctypes.WinError(ctypes.get_last_error())
+      kind = ctypes.c_ubyte.from_address(ace.value).value
+      mask = wintypes.DWORD.from_address(ace.value + 4).value
+      named = wintypes.LPWSTR()
+      if not advapi32.ConvertSidToStringSidW(ace.value + 8, ctypes.byref(named)):
+        raise ctypes.WinError(ctypes.get_last_error())
+      entries.append((kind, mask, named.value))
+      ctypes.windll.kernel32.LocalFree(named)
+    return entries
+  finally:
+    ctypes.windll.kernel32.LocalFree(descriptor)
+    kernel32.CloseHandle(handle)
+
+
+def currentUserSID():
+  listed = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True).stdout
+  return listed.strip().split(",")[1].strip('"')
+
 
 moods = ["neutral", "pleased", "amused", "dry", "curious", "worried", "sorry", "excited", "sleepy"]
 gestures = ["nod", "tilt", "hop", "tap", "shake"]
@@ -126,6 +184,11 @@ class BodyCommands(unittest.TestCase):
       capture_output=True, timeout=20)
     self.assertEqual(second.returncode, 1)
     self.assertEqual(second.stderr.decode().strip(), "galena: another Galena body already answers on this pipe")
+    self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
+
+  def testOnlyThePersonTheBodyRunsAsMayUseItsPipe(self):
+    allowed, everyAccess = 0, 0x1F01FF
+    self.assertEqual(pipeAccess(self.body.pipe), [(allowed, everyAccess, currentUserSID())])
     self.assertEqual(self.body.send("status"), "mood=neutral speaking=0 queued=0")
 
   def testQuitEndsTheBodyCleanly(self):
