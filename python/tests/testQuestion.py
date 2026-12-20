@@ -24,6 +24,7 @@ user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintyp
 user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 
 user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.EnumChildWindows.argtypes = [wintypes.HWND, enumerated, wintypes.LPARAM]
 user32.OpenClipboard.argtypes = [wintypes.HWND]
 user32.GetClipboardData.argtypes = [wintypes.UINT]
 user32.GetClipboardData.restype = wintypes.HANDLE
@@ -153,6 +154,21 @@ class QuestionWindow:
 
   def hidden(self, fieldIndex):
     return user32.SendMessageW(self.control(firstFieldID + fieldIndex), getPasswordCharacter, 0, 0) != 0
+
+  def labels(self):
+    found = []
+
+    def look(child, parameter):
+      name = ctypes.create_unicode_buffer(16)
+      user32.GetClassNameW(child, name, 16)
+      if name.value == "Static":
+        words = ctypes.create_unicode_buffer(256)
+        user32.GetWindowTextW(child, words, 256)
+        found.append(words.value)
+      return True
+
+    user32.EnumChildWindows(self.window, enumerated(look), 0)
+    return found
 
   def has(self, id):
     return bool(user32.GetDlgItem(self.window, id))
@@ -311,6 +327,7 @@ class Questions(unittest.TestCase):
     asked = self.revealing(store)
     window = self.opened()
     self.assertEqual((window.caption(cancelID), window.has(firstChoiceID)), ("Close", False))
+    self.assertEqual(window.labels(), ["Your login", "Username", "Password"])
     self.assertEqual((window.hidden(0), window.hidden(1)), (True, True))
     window.click(firstShowID + 1)
     self.assertEqual((window.hidden(1), window.text(1), window.caption(firstShowID + 1)), (False, password, "Hide"))

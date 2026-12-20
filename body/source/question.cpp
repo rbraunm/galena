@@ -365,8 +365,8 @@ QuestionWindow::QuestionWindow(const Question& asked, const SecretEntry& reveale
   for (std::size_t index = 0; index < question.fields.size(); ++index) {
     const QuestionField& field = question.fields[index];
     const int id = fieldBaseID + static_cast<int>(index);
-    fieldLabels.push_back(addControl(L"STATIC", widen(field.label + (field.required ? "" : " (optional)")), SS_LEFT | SS_NOPREFIX, 0, 0,
-      font));
+    const bool optional = !field.required && field.kind != "reveal";
+    fieldLabels.push_back(addControl(L"STATIC", widen(field.label + (optional ? " (optional)" : "")), SS_LEFT | SS_NOPREFIX, 0, 0, font));
     if (field.kind == "pick") {
       const HWND pick = addControl(L"COMBOBOX", L"", CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP, 0, id, font);
       for (const std::string& option : field.options) {
