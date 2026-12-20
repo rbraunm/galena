@@ -387,14 +387,15 @@ class Body {
         if (questionWindow) {
           std::string outcome = questionWindow->takeOutcome();
           SecretEntry entry = questionWindow->takeEntry();
-          const std::optional<SecretTarget> savedTo = question->secret;
+          const std::optional<SecretTarget> savedTo = question->reveals() ? std::nullopt : question->secret;
           questionWindow.reset();
           question.reset();
-          if (outcome != "cancelled" && savedTo) {
+          if (outcome.starts_with("answered") && savedTo) {
             saveAnswer(*savedTo, std::move(entry), std::move(outcome));
           } else {
             questionOutcome = std::move(outcome);
-            note(questionOutcome == "cancelled" ? "the question was put off" : "the question was answered");
+            note(questionOutcome == "cancelled" ? "the question was put off"
+              : questionOutcome == "closed" ? "the revealed secret was closed" : "the question was answered");
           }
         }
         return 0;
@@ -402,6 +403,12 @@ class Body {
         if (saving.joinable()) {
           saving.join();
           settleAnswer();
+        }
+        return 0;
+      case secretReadMessage:
+        if (revealing.joinable()) {
+          revealing.join();
+          settleReading();
         }
         return 0;
       case lineMessage: {
@@ -524,7 +531,11 @@ class Body {
         if (saving.joinable()) {
           saving.join();
         }
+        if (revealing.joinable()) {
+          revealing.join();
+        }
         wipe(savingOutcome);
+        wipe(revealed);
         player.stop();
         keeper.reset();
         PostQuitMessage(0);
@@ -554,7 +565,36 @@ class Body {
   }
 
   bool questionWaiting() const {
-    return question.has_value() && !questionWindow;
+    return question.has_value() && !questionWindow && !revealing.joinable();
+  }
+
+  // What a question reveals is read from OpenBao as soon as it is asked, away from the window's thread; the letter
+  // shows once it has been read.
+  void readRevealed() {
+    std::vector<std::string> names;
+    for (const QuestionField& field : question->fields) {
+      names.push_back(field.name);
+    }
+    revealingFailure.clear();
+    revealing = std::thread([this, target = *question->secret, names, notified = window]() {
+      try {
+        revealed = readSecret(target, names);
+      } catch (const std::exception& error) {
+        revealingFailure = error.what();
+      }
+      PostMessageW(notified, secretReadMessage, 0, 0);
+    });
+  }
+
+  void settleReading() {
+    if (revealingFailure.empty()) {
+      note("the secret to reveal was read from OpenBao; the question is waiting in the slot");
+      return;
+    }
+    question.reset();
+    wipe(revealed);
+    questionOutcome = "failed reason=" + percentEncoded("the secret could not be read from OpenBao: " + revealingFailure);
+    warn("the secret to reveal could not be read from OpenBao: " + revealingFailure);
   }
 
   // The secret is written to OpenBao away from the window's thread, which a slow or unreachable OpenBao would stall.
@@ -578,14 +618,16 @@ class Body {
       questionOutcome = std::move(savingOutcome);
       note("the question's secret was saved to OpenBao");
     } else {
-      questionOutcome = "failed reason=" + percentEncoded(savingFailure);
+      questionOutcome = "failed reason="
+        + percentEncoded("the secret was not saved to OpenBao, and has to be asked for again: " + savingFailure);
       warn("the question's secret was not saved to OpenBao: " + savingFailure);
     }
     wipe(savingOutcome);
   }
 
   void openQuestion() {
-    questionWindow = std::make_unique<QuestionWindow>(*question, window, !options.hidden);
+    questionWindow = std::make_unique<QuestionWindow>(*question, revealed, window, !options.hidden);
+    wipe(revealed);
     note("the question was opened");
   }
 
@@ -714,11 +756,16 @@ class Body {
       return "ok";
     }
     if (verb == "ask") {
-      if (question || questionWindow || saving.joinable() || !questionOutcome.empty()) {
+      if (question || questionWindow || saving.joinable() || revealing.joinable() || !questionOutcome.empty()) {
         throw std::runtime_error("a question is already waiting or its answer has not been taken; withdraw it first");
       }
       question = parseQuestion(rest);
-      note("a question is waiting in the slot");
+      if (question->reveals()) {
+        readRevealed();
+        note("a question that reveals a secret is reading it from OpenBao");
+      } else {
+        note("a question is waiting in the slot");
+      }
       return "ok";
     }
     if (verb == "question" && rest.empty()) {
@@ -727,7 +774,8 @@ class Body {
         wipe(questionOutcome);
         return reply;
       }
-      return saving.joinable() ? "ok saving" : questionWindow ? "ok open" : question ? "ok waiting" : "ok none";
+      return saving.joinable() ? "ok saving" : revealing.joinable() ? "ok reading" : questionWindow ? "ok open"
+        : question ? "ok waiting" : "ok none";
     }
     if (verb == "open" && rest.empty()) {
       if (!questionWaiting()) {
@@ -740,12 +788,16 @@ class Body {
       if (saving.joinable()) {
         throw std::runtime_error("the answer is being saved to OpenBao and cannot be withdrawn");
       }
+      if (revealing.joinable()) {
+        throw std::runtime_error("the secret is being read from OpenBao; withdraw the question once it is up");
+      }
       if (!question && !questionWindow && questionOutcome.empty()) {
         throw std::runtime_error("there is no question to withdraw");
       }
       questionWindow.reset();
       question.reset();
       wipe(questionOutcome);
+      wipe(revealed);
       note("the question was withdrawn");
       return "ok";
     }
@@ -1057,6 +1109,9 @@ class Body {
   std::thread saving;
   std::string savingOutcome;
   std::string savingFailure;
+  std::thread revealing;
+  SecretEntry revealed;
+  std::string revealingFailure;
 };
 
 void renderStill(const Options& options) {

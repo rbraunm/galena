@@ -98,6 +98,29 @@ def ask(question, choices, fields=(), detail="", secretPath="", secretNotes=None
   return collect(waitSeconds, pipe)
 
 
+def reveal(title, secretPath, fields, detail="", waitSeconds=300, pipe=body.pipeName, store=None):
+  """Shows fields of an OpenBao entry in Galena's window, hidden until the owner asks to see them, with a copy button
+  and only Close. The body reads them from OpenBao itself, so they never pass through here."""
+  if not isinstance(title, str) or not title:
+    raise ValueError("a reveal needs a title")
+  if not secretPath:
+    raise ValueError("a reveal needs the secretPath it shows")
+  if not isinstance(fields, list) or not fields:
+    raise ValueError("a reveal shows one or more fields, each {name, label}")
+  checked = []
+  for field in fields:
+    if not isinstance(field, dict) or set(field) != {"name", "label"} or not all(isinstance(field[key], str) and field[key]
+        for key in ("name", "label")):
+      raise ValueError(f"a field to reveal is {{name, label}}: the entry's field name and the label shown, not {field!r}")
+    checked.append({"kind": "reveal", "name": field["name"], "label": field["label"], "initial": "", "required": False,
+      "options": []})
+  checkedWait(waitSeconds)
+  store = store or secretStore.defaultStore()
+  saving = {"address": store.address, "login": store.appRoleTarget, "path": secretPath, "notes": {}, "replace": False}
+  body.sendCommand(questionLine(title, detail, checked, [], saving), pipe)
+  return collect(waitSeconds, pipe)
+
+
 def checkedWait(waitSeconds):
   if not isinstance(waitSeconds, int) or not 0 <= waitSeconds <= longestWait:
     raise ValueError(f"waitSeconds is a whole number from 0 to {longestWait}")
@@ -119,14 +142,13 @@ def collect(waitSeconds, pipe):
     reply = body.sendCommand("question", pipe)
     if reply == "none":
       raise QuestionError("there is no question up; the body drops one when it restarts")
-    if reply == "cancelled":
-      return {"state": "cancelled"}
+    if reply in ("cancelled", "closed"):
+      return {"state": reply}
     if reply.startswith("answered "):
       return answered(reply)
     if reply.startswith("failed reason="):
-      raise QuestionError(f"the secret was not saved to OpenBao, and has to be asked for again: "
-        f"{unquote(reply[len('failed reason='):], errors='strict')}")
-    if reply not in ("waiting", "open", "saving"):
+      raise QuestionError(unquote(reply[len("failed reason="):], errors="strict"))
+    if reply not in ("waiting", "open", "saving", "reading"):
       raise QuestionError(f"Galena's body answered {reply!r} about the question")
     if time.monotonic() >= deadline:
       return {"state": reply, "note": "the question is still up: awaitAnswer waits again, withdrawQuestion takes it down"}

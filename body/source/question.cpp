@@ -17,12 +17,14 @@ namespace {
 
 constexpr int fieldBaseID = 100;
 constexpr int choiceBaseID = 200;
+constexpr int showBaseID = 300;
+constexpr int copyBaseID = 400;
 constexpr std::size_t mostFields = 8;
 constexpr std::size_t mostChoices = 6;
 constexpr std::size_t mostOptions = 30;
 constexpr int longestAnswer = 1000;
 const wchar_t* const questionClassName = L"galenaQuestion";
-const std::set<std::string> fieldKinds = {"pick", "secret", "text"};
+const std::set<std::string> fieldKinds = {"pick", "reveal", "secret", "text"};
 
 // Windows keeps the apps' light or dark choice here; with no value written it has never left the light default.
 bool appsUseDarkTheme() {
@@ -99,7 +101,7 @@ QuestionField parseField(const std::string& value) {
   field.label = percentDecoded(parts[2]);
   field.initial = percentDecoded(parts[3]);
   if (!fieldKinds.contains(field.kind)) {
-    throw std::runtime_error("unknown field kind \"" + field.kind + "\"; known: pick,secret,text");
+    throw std::runtime_error("unknown field kind \"" + field.kind + "\"; known: pick,reveal,secret,text");
   }
   if (!isName(field.name)) {
     throw std::runtime_error("a field's name is letters and digits starting with a small letter, not \"" + field.name + "\"");
@@ -134,6 +136,9 @@ QuestionField parseField(const std::string& value) {
   }
   if (field.kind == "secret" && !field.initial.empty()) {
     throw std::runtime_error("the secret field " + field.name + " starts empty");
+  }
+  if (field.kind == "reveal" && !field.initial.empty()) {
+    throw std::runtime_error("the reveal field " + field.name + " is read from OpenBao, so it is given no value");
   }
   return field;
 }
@@ -176,6 +181,10 @@ std::string percentDecoded(const std::string& text) {
   }
   widen(decoded);
   return decoded;
+}
+
+bool Question::reveals() const {
+  return std::any_of(fields.begin(), fields.end(), [](const QuestionField& field) { return field.kind == "reveal"; });
 }
 
 Question parseQuestion(const std::string& spec) {
@@ -248,11 +257,29 @@ Question parseQuestion(const std::string& spec) {
   if (question.title.empty()) {
     throw std::runtime_error("a question needs a title");
   }
-  if (question.choices.empty() || question.choices.size() > mostChoices) {
-    throw std::runtime_error("a question offers 1 to " + std::to_string(mostChoices) + " choices");
-  }
   if (question.fields.size() > mostFields) {
     throw std::runtime_error("a question has at most " + std::to_string(mostFields) + " fields");
+  }
+  if (question.reveals()) {
+    if (std::any_of(question.fields.begin(), question.fields.end(), [](const QuestionField& field) { return field.kind != "reveal"; })) {
+      throw std::runtime_error("a question that reveals secrets only shows them; it asks for nothing");
+    }
+    if (!question.choices.empty()) {
+      throw std::runtime_error("a question that reveals secrets offers no choices, only Close");
+    }
+    if (!question.notes.empty() || replace) {
+      throw std::runtime_error("note and replace go with a secret field, not a reveal");
+    }
+    if (target.address.empty() || target.login.empty() || target.path.empty()) {
+      throw std::runtime_error("a question that reveals secrets names the store, login and path they are read from");
+    }
+    checkSecretAddress(target.address);
+    checkSecretPath(target.path);
+    question.secret = target;
+    return question;
+  }
+  if (question.choices.empty() || question.choices.size() > mostChoices) {
+    throw std::runtime_error("a question offers 1 to " + std::to_string(mostChoices) + " choices");
   }
   const bool asksSecret = std::any_of(question.fields.begin(), question.fields.end(), [](const QuestionField& field) { return field.kind == "secret"; });
   const bool saysWhere = !target.address.empty() || !target.login.empty() || !target.path.empty() || !question.notes.empty() || replace;
@@ -275,7 +302,8 @@ Question parseQuestion(const std::string& spec) {
   return question;
 }
 
-QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown) : question(asked), bodyWindow(notified) {
+QuestionWindow::QuestionWindow(const Question& asked, const SecretEntry& revealed, HWND notified, bool shown)
+    : question(asked), bodyWindow(notified) {
   const HINSTANCE instance = GetModuleHandleW(nullptr);
   INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
   if (!InitCommonControlsEx(&controls)) {
@@ -349,6 +377,20 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
         SendMessageW(pick, CB_SETCURSEL, static_cast<WPARAM>(chosen - field.options.begin()), 0);
       }
       fieldControls.push_back(pick);
+    } else if (field.kind == "reveal") {
+      const auto value = std::find_if(revealed.begin(), revealed.end(), [&](const auto& entry) { return entry.first == field.name; });
+      if (value == revealed.end()) {
+        throw std::runtime_error("the secret's field " + field.name + " was not read");
+      }
+      std::wstring shownText = widen(value->second);
+      const HWND edit = addControl(L"EDIT", shownText, ES_AUTOHSCROLL | ES_READONLY | ES_PASSWORD | WS_TABSTOP, WS_EX_CLIENTEDGE, id, font);
+      SecureZeroMemory(shownText.data(), shownText.size() * sizeof(wchar_t));
+      hiddenCharacter = static_cast<wchar_t>(SendMessageW(edit, EM_GETPASSWORDCHAR, 0, 0));
+      fieldControls.push_back(edit);
+      showButtons.resize(index + 1);
+      copyButtons.resize(index + 1);
+      showButtons[index] = addControl(L"BUTTON", L"Show", WS_TABSTOP | BS_PUSHBUTTON, 0, showBaseID + static_cast<int>(index), font);
+      copyButtons[index] = addControl(L"BUTTON", L"Copy", WS_TABSTOP | BS_PUSHBUTTON, 0, copyBaseID + static_cast<int>(index), font);
     } else {
       const DWORD style = ES_AUTOHSCROLL | WS_TABSTOP | (field.kind == "secret" ? ES_PASSWORD : 0);
       const HWND edit = addControl(L"EDIT", widen(field.initial), style, WS_EX_CLIENTEDGE, id, font);
@@ -360,7 +402,7 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
     const DWORD style = WS_TABSTOP | (index == 0 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON);
     choiceButtons.push_back(addControl(L"BUTTON", widen(question.choices[index]), style, 0, choiceBaseID + static_cast<int>(index), font));
   }
-  cancelButton = addControl(L"BUTTON", L"Not now", WS_TABSTOP | BS_PUSHBUTTON, 0, IDCANCEL, font);
+  cancelButton = addControl(L"BUTTON", question.reveals() ? L"Close" : L"Not now", WS_TABSTOP | BS_PUSHBUTTON, 0, IDCANCEL, font);
   if (dark) {
     for (const HWND control : fieldControls) {
       check(SetWindowTheme(control, L"DarkMode_CFD", nullptr), "darken a field");
@@ -369,6 +411,13 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
       check(SetWindowTheme(button, L"DarkMode_Explorer", nullptr), "darken a button");
     }
     check(SetWindowTheme(cancelButton, L"DarkMode_Explorer", nullptr), "darken a button");
+    for (const auto& buttons : {showButtons, copyButtons}) {
+      for (const HWND button : buttons) {
+        if (button != nullptr) {
+          check(SetWindowTheme(button, L"DarkMode_Explorer", nullptr), "darken a button");
+        }
+      }
+    }
   }
   layOut();
   updateChoices();
@@ -381,7 +430,7 @@ QuestionWindow::QuestionWindow(const Question& asked, HWND notified, bool shown)
 
 QuestionWindow::~QuestionWindow() {
   for (std::size_t index = 0; index < question.fields.size(); ++index) {
-    if (question.fields[index].kind == "secret") {
+    if (question.fields[index].kind == "secret" || question.fields[index].kind == "reveal") {
       SetWindowTextW(fieldControls[index], L"");
     }
   }
@@ -433,6 +482,10 @@ LRESULT QuestionWindow::handle(HWND target, UINT message, WPARAM wParam, LPARAM 
         if (code == BN_CLICKED && complete()) {
           finish(id - choiceBaseID);
         }
+      } else if (id >= showBaseID && id < showBaseID + static_cast<int>(showButtons.size())) {
+        toggleShown(static_cast<std::size_t>(id - showBaseID));
+      } else if (id >= copyBaseID && id < copyBaseID + static_cast<int>(copyButtons.size())) {
+        copyShown(static_cast<std::size_t>(id - copyBaseID));
       } else if (id >= fieldBaseID && id < fieldBaseID + static_cast<int>(fieldControls.size())) {
         if (code == EN_CHANGE || code == CBN_SELCHANGE) {
           updateChoices();
@@ -534,7 +587,14 @@ void QuestionWindow::layOut() {
     MoveWindow(fieldLabels[index], margin, y, contentWidth, lineHeight, FALSE);
     y += lineHeight + scaled(4);
     const bool pick = question.fields[index].kind == "pick";
-    MoveWindow(fieldControls[index], margin, y, contentWidth, pick ? controlHeight + scaled(200) : controlHeight, FALSE);
+    int fieldWidth = contentWidth;
+    if (question.fields[index].kind == "reveal") {
+      const int buttonWidth = std::max(scaled(64), std::max(textWidth(L"Show"), textWidth(L"Hide")) + scaled(24));
+      fieldWidth = contentWidth - 2 * (buttonWidth + gap);
+      MoveWindow(showButtons[index], margin + fieldWidth + gap, y, buttonWidth, controlHeight, FALSE);
+      MoveWindow(copyButtons[index], margin + fieldWidth + 2 * gap + buttonWidth, y, buttonWidth, controlHeight, FALSE);
+    }
+    MoveWindow(fieldControls[index], margin, y, fieldWidth, pick ? controlHeight + scaled(200) : controlHeight, FALSE);
     if (pick) {
       SendMessageW(fieldControls[index], CB_SETITEMHEIGHT, static_cast<WPARAM>(-1), controlHeight - scaled(6));
     }
@@ -617,7 +677,7 @@ void QuestionWindow::finish(int choice) {
   }
   done = true;
   if (choice < 0) {
-    outcome = "cancelled";
+    outcome = question.reveals() ? "closed" : "cancelled";
   } else {
     outcome = "answered choice=" + percentEncoded(question.choices[static_cast<std::size_t>(choice)]);
     for (std::size_t index = 0; index < question.fields.size(); ++index) {
@@ -639,10 +699,56 @@ void QuestionWindow::finish(int choice) {
     }
   }
   for (std::size_t index = 0; index < question.fields.size(); ++index) {
-    if (question.fields[index].kind == "secret") {
+    if (question.fields[index].kind == "secret" || question.fields[index].kind == "reveal") {
       SetWindowTextW(fieldControls[index], L"");
     }
   }
   ShowWindow(window, SW_HIDE);
   PostMessageW(bodyWindow, questionMessage, 0, 0);
+}
+
+void QuestionWindow::toggleShown(std::size_t index) {
+  const HWND field = fieldControls[index];
+  const bool hidden = SendMessageW(field, EM_GETPASSWORDCHAR, 0, 0) != 0;
+  SendMessageW(field, EM_SETPASSWORDCHAR, hidden ? 0 : hiddenCharacter, 0);
+  SetWindowTextW(showButtons[index], hidden ? L"Hide" : L"Show");
+  InvalidateRect(field, nullptr, TRUE);
+}
+
+namespace {
+
+bool putClipboardData(UINT format, const void* data, std::size_t size) {
+  const HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, size);
+  if (memory == nullptr) {
+    return false;
+  }
+  void* target = GlobalLock(memory);
+  memcpy(target, data, size);
+  GlobalUnlock(memory);
+  if (SetClipboardData(format, memory) == nullptr) {
+    GlobalFree(memory);
+    return false;
+  }
+  return true;
+}
+
+}
+
+// The copy is marked for Windows to keep out of clipboard history and cloud clipboard sync, as password managers do.
+void QuestionWindow::copyShown(std::size_t index) {
+  const HWND field = fieldControls[index];
+  const int length = GetWindowTextLengthW(field);
+  std::wstring text(static_cast<std::size_t>(length) + 1, L'\0');
+  GetWindowTextW(field, text.data(), length + 1);
+  bool copied = false;
+  if (OpenClipboard(window)) {
+    const DWORD refused = 0;
+    copied = EmptyClipboard() && putClipboardData(CF_UNICODETEXT, text.data(), text.size() * sizeof(wchar_t))
+      && putClipboardData(RegisterClipboardFormatW(L"ExcludeClipboardContentFromMonitorProcessing"), &refused, sizeof(refused))
+      && putClipboardData(RegisterClipboardFormatW(L"CanIncludeInClipboardHistory"), &refused, sizeof(refused))
+      && putClipboardData(RegisterClipboardFormatW(L"CanUploadToCloudClipboard"), &refused, sizeof(refused));
+    CloseClipboard();
+  }
+  SecureZeroMemory(text.data(), text.size() * sizeof(wchar_t));
+  SetWindowTextW(copyButtons[index], copied ? L"Copied" : L"Retry");
 }

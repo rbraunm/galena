@@ -31,6 +31,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
 | `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers; the body writes secret answers to OpenBao itself, so they never cross the pipe or come back (see [Questions](#questions)) |
 | `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
+| `showSecret(title, secretPath, fields, detail, waitSeconds)` | shows the owner fields of an OpenBao entry (a login made for them, a key they need) through the letter in the slot: each hidden until they press **Show**, with **Copy**, and only **Close**; the body reads them from OpenBao itself (see [Questions](#questions)) |
 | `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
 | `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
@@ -179,6 +180,12 @@ the body, so when it closes the keyboard goes back to the window the person was 
   check-and-set, so one that appears while the question is up is not overwritten either, unless `replaceSecret`. A
   secret OpenBao does not take is not kept: `ask` says why, and it has to be asked for again. The body clears what was
   typed when the window closes and what it sent once it is sent.
+- **A secret shown to the person is read by the body.** `showSecret` names the OpenBao entry and the fields to show;
+  the body reads them from OpenBao itself as the question goes up, and the letter appears once they are read (a read
+  that fails comes back as the reason, with nothing shown). Each field is masked in a read-only box with **Show** (and
+  **Hide**) and **Copy** beside it, and the window has only **Close**. Copy puts the value on the clipboard marked for
+  Windows to keep out of clipboard history and cloud sync. Nothing of it crosses the pipe, and the body clears it when
+  the window closes.
 - **One question is up at a time.** `ask` waits up to `waitSeconds` (at most 1500); a question not answered by then
   stays up, `awaitAnswer` waits again and `withdrawQuestion` takes it down. A body that restarts drops its question.
 
@@ -315,8 +322,8 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `link` | `ok <ready, starting, down or login>` | the link to the session, as the light shows it |
 | `button` | `ok <shown or hidden>` | whether the power button is waiting to be pressed |
 | `press` | `ok` | presses the power button, as a click on it does |
-| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>... [store=<address> login=<credential> path=<path> [note=<name>,<words>]... [replace=1]]` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret` or `pick` and 1 marks it required, a pick takes its options, a secret starts empty; at most 8 fields and 1 to 6 choices. A question with a secret field takes one choice and names where its answer is saved: OpenBao's `https://` address (or `http://127.0.0.1`, which never leaves the machine), the Credential Manager entry holding the AppRole login, the entry's path, notes saved beside it, and `replace=1` to write over an entry already there |
-| `question` | `ok <none, waiting, open, saving, cancelled, answered choice=<words> field=<name>,<kind>,<value>... [secret=<name>... saved=<path>], or failed reason=<words>>` | where the question is; an answer, cancelled, or a secret OpenBao did not take, is handed over once and then the question is gone. No secret's value is ever in it |
+| `ask title=<words> [detail=<words>] [field=<kind>,<name>,<label>,<initial>,<0 or 1>[,<option>...]]... choice=<words>... [store=<address> login=<credential> path=<path> [note=<name>,<words>]... [replace=1]]` | `ok` | puts a question in the slot on Galena's head; every value is percent-encoded (UTF-8), a field's kind is `text`, `secret`, `pick` or `reveal` and 1 marks it required, a pick takes its options, a secret and a reveal start empty; at most 8 fields and 1 to 6 choices. A question of `reveal` fields alone has no choices, only Close, and names the store, login and path its fields are read from, each field by the entry's own field name. A question with a secret field takes one choice and names where its answer is saved: OpenBao's `https://` address (or `http://127.0.0.1`, which never leaves the machine), the Credential Manager entry holding the AppRole login, the entry's path, notes saved beside it, and `replace=1` to write over an entry already there |
+| `question` | `ok <none, reading, waiting, open, saving, cancelled, closed, answered choice=<words> field=<name>,<kind>,<value>... [secret=<name>... saved=<path>], or failed reason=<words>>` | where the question is; an answer, cancelled, closed (a reveal), or a secret OpenBao did not take or give, is handed over once and then the question is gone. No secret's value is ever in it |
 | `open` | `ok` | opens the waiting question, as a click on it does |
 | `withdraw` | `ok` | takes the question down, closing its window, and drops an answer not yet taken; refused while a secret is being saved |
 | `mood <name>` | `ok` | sets the resting mood |

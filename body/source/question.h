@@ -10,6 +10,7 @@
 
 inline constexpr UINT questionMessage = WM_APP + 5;
 inline constexpr UINT secretSavedMessage = WM_APP + 6;
+inline constexpr UINT secretReadMessage = WM_APP + 7;
 
 struct QuestionField {
   std::string kind;
@@ -27,6 +28,7 @@ struct Question {
   std::vector<std::string> choices;
   std::optional<SecretTarget> secret;
   SecretEntry notes;
+  bool reveals() const;
 };
 
 std::string percentEncoded(const std::string& text);
@@ -34,12 +36,12 @@ std::string percentDecoded(const std::string& text);
 Question parseQuestion(const std::string& spec);
 
 // The window a waiting question opens in, on the person's click. It tells the body it is done with questionMessage;
-// the body then takes the outcome: "cancelled", or "answered choice=<chosen> field=<name>,<kind>,<value>...", every
+// the body then takes the outcome: "cancelled" ("closed" for one that only reveals secrets), or "answered choice=<chosen> field=<name>,<kind>,<value>...", every
 // value percent-encoded. A question with a secret answers "answered choice=<chosen> field=... secret=<name>...
 // saved=<path>" with no secret's value in it, and hands the entry for OpenBao over apart, by takeEntry.
 class QuestionWindow {
  public:
-  QuestionWindow(const Question& asked, HWND notified, bool shown);
+  QuestionWindow(const Question& asked, const SecretEntry& revealed, HWND notified, bool shown);
   ~QuestionWindow();
   QuestionWindow(const QuestionWindow&) = delete;
   QuestionWindow& operator=(const QuestionWindow&) = delete;
@@ -59,6 +61,8 @@ class QuestionWindow {
   std::string fieldValue(std::size_t index) const;
   void finish(int choice);
   LRESULT colorControl(HDC context, bool field) const;
+  void toggleShown(std::size_t index);
+  void copyShown(std::size_t index);
 
   Question question;
   HWND bodyWindow;
@@ -78,6 +82,9 @@ class QuestionWindow {
   std::vector<HWND> fieldControls;
   std::vector<HWND> choiceButtons;
   HWND cancelButton = nullptr;
+  std::vector<HWND> showButtons;
+  std::vector<HWND> copyButtons;
+  wchar_t hiddenCharacter = 0;
   bool done = false;
   std::string outcome;
   SecretEntry entry;

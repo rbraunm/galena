@@ -21,8 +21,8 @@ server = MCPServer(name="galena", instructions=(
   "machine; the line is said once and not kept. A saved phrase followed by a new line is a good way to answer at once "
   "and then say the particular thing. savePhrase adds a short phrase that will be wanted again; long or one-off lines "
   "are never saved. A greeting is always greet, never a line of your own. setMood changes how the body rests between lines; gesture plays one short movement. ask is only for what must not pass "
-  "through chat: a secret the owner types, which goes to OpenBao and never comes back, or something secured to show "
-  "them. Feedback, choices and settings are asked in chat. The body is a "
+  "through chat: a secret the owner types, which goes to OpenBao and never comes back; showSecret shows them one "
+  "OpenBao holds. Feedback, choices and settings are asked in chat. The body is a "
   "separate program; when a tool says it is not running, restartBody starts it. The ElevenLabs key is the one OpenBao "
   "holds under services/elevenlabs/api."))
 
@@ -149,6 +149,16 @@ def ask(question: str, choices: list[str], fields: list[dict] | None = None, det
 def awaitAnswer(waitSeconds: int = 300) -> dict:
   """Waits again, up to waitSeconds (0 to 1500), for the answer to the question already up, and returns as ask does."""
   return attempt(lambda: questions.awaitAnswer(waitSeconds))
+
+
+@server.tool()
+def showSecret(title: str, secretPath: str, fields: list[dict], detail: str = "", waitSeconds: int = 300) -> dict:
+  """Shows the owner fields of an OpenBao entry (a login made for them, a key they need) in Galena's window, through
+  the letter in its slot: each hidden until they press Show, with Copy beside it, and only Close. fields are
+  {"name": the entry's field, "label": what the window calls it}. The body reads them from OpenBao itself, so they never
+  come here. Waits up to waitSeconds (0 to 1500) for the window to be closed and returns {"state": "closed"}, or
+  "waiting" or "open" when the time ran out; then awaitAnswer waits again and withdrawQuestion takes it down."""
+  return attempt(lambda: questions.reveal(title, secretPath, fields, detail, waitSeconds))
 
 
 @server.tool()

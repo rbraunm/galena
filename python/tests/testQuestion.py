@@ -23,6 +23,71 @@ user32.EnumWindows.argtypes = [enumerated, wintypes.LPARAM]
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+user32.OpenClipboard.argtypes = [wintypes.HWND]
+user32.GetClipboardData.argtypes = [wintypes.UINT]
+user32.GetClipboardData.restype = wintypes.HANDLE
+user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+user32.SetClipboardData.restype = wintypes.HANDLE
+user32.RegisterClipboardFormatW.argtypes = [wintypes.LPCWSTR]
+user32.RegisterClipboardFormatW.restype = wintypes.UINT
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalLock.restype = ctypes.c_void_p
+kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+unicodeText = 13
+getPasswordCharacter = 0x00D2
+firstShowID = 300
+firstCopyID = 400
+loginPath = "services/example/login"
+revealedFields = [{"name": "username", "label": "Username"}, {"name": "password", "label": "Password"}]
+
+
+def clipboardText():
+  if not user32.OpenClipboard(None):
+    raise ctypes.WinError(ctypes.get_last_error())
+  try:
+    handle = user32.GetClipboardData(unicodeText)
+    if not handle:
+      return None
+    text = ctypes.wstring_at(kernel32.GlobalLock(handle))
+    kernel32.GlobalUnlock(handle)
+    return text
+  finally:
+    user32.CloseClipboard()
+
+
+def clipboardDWORD(formatName):
+  if not user32.OpenClipboard(None):
+    raise ctypes.WinError(ctypes.get_last_error())
+  try:
+    handle = user32.GetClipboardData(user32.RegisterClipboardFormatW(formatName))
+    if not handle:
+      return None
+    value = ctypes.c_uint32.from_address(kernel32.GlobalLock(handle)).value
+    kernel32.GlobalUnlock(handle)
+    return value
+  finally:
+    user32.CloseClipboard()
+
+
+def restoreClipboard(text):
+  if not user32.OpenClipboard(None):
+    raise ctypes.WinError(ctypes.get_last_error())
+  try:
+    user32.EmptyClipboard()
+    if text is not None:
+      data = ctypes.create_unicode_buffer(text)
+      handle = kernel32.GlobalAlloc(2, ctypes.sizeof(data))
+      ctypes.memmove(kernel32.GlobalLock(handle), data, ctypes.sizeof(data))
+      kernel32.GlobalUnlock(handle)
+      user32.SetClipboardData(unicodeText, handle)
+  finally:
+    user32.CloseClipboard()
+
+
 setText = 0x000C
 getText = 0x000D
 getTextLength = 0x000E
@@ -80,6 +145,17 @@ class QuestionWindow:
 
   def click(self, id):
     user32.SendMessageW(self.window, command, id, self.control(id))
+
+  def caption(self, id):
+    words = ctypes.create_unicode_buffer(64)
+    user32.GetWindowTextW(self.control(id), words, 64)
+    return words.value
+
+  def hidden(self, fieldIndex):
+    return user32.SendMessageW(self.control(firstFieldID + fieldIndex), getPasswordCharacter, 0, 0) != 0
+
+  def has(self, id):
+    return bool(user32.GetDlgItem(self.window, id))
 
   def enabled(self, id):
     return bool(user32.IsWindowEnabled(self.control(id)))
@@ -223,6 +299,64 @@ class Questions(unittest.TestCase):
       "/v1/secret/data/services/example/api"])
     self.assertEqual(store.written, {"services/example/api": {"password": "steady"}})
 
+  def revealing(self, store, **keywords):
+    asked = self.pool.submit(question.reveal, "Your login", loginPath, revealedFields, pipe=self.body.pipe, store=store,
+      waitSeconds=20, **keywords)
+    self.assertEqual(self.body.within(10, "question", "waiting"), "waiting")
+    return asked
+
+  def testARevealKeepsTheSecretHiddenUntilShownAndOffersOnlyClose(self):
+    password = 'p"a\\ss\u00e9 w0rd'
+    store = self.openBao(entries={loginPath: {"username": "toshiro", "password": password, "comment": "made for the owner"}})
+    asked = self.revealing(store)
+    window = self.opened()
+    self.assertEqual((window.caption(cancelID), window.has(firstChoiceID)), ("Close", False))
+    self.assertEqual((window.hidden(0), window.hidden(1)), (True, True))
+    window.click(firstShowID + 1)
+    self.assertEqual((window.hidden(1), window.text(1), window.caption(firstShowID + 1)), (False, password, "Hide"))
+    window.click(firstShowID + 1)
+    self.assertTrue(window.hidden(1))
+    window.click(cancelID)
+    self.assertEqual(asked.result(10), {"state": "closed"})
+    self.assertFalse(window.exists())
+    self.assertEqual([path for path, body, token in store.requests], ["/v1/auth/approle/login", f"/v1/secret/data/{loginPath}"])
+
+  def testCopyPutsTheSecretOnTheClipboardKeptOutOfHistoryAndTheCloud(self):
+    kept = clipboardText()
+    self.addCleanup(restoreClipboard, kept)
+    store = self.openBao(entries={loginPath: {"username": "toshiro", "password": "copied-not-real"}})
+    asked = self.revealing(store)
+    window = self.opened()
+    window.click(firstCopyID + 1)
+    self.assertEqual((clipboardText(), window.caption(firstCopyID + 1)), ("copied-not-real", "Copied"))
+    self.assertEqual((clipboardDWORD("CanIncludeInClipboardHistory"), clipboardDWORD("CanUploadToCloudClipboard")), (0, 0))
+    window.click(cancelID)
+    asked.result(10)
+
+  def testARevealOfAnEntryOpenBaoDoesNotHoldSaysSo(self):
+    store = self.openBao()
+    with self.assertRaises(question.QuestionError) as raised:
+      question.reveal("Your login", loginPath, revealedFields, pipe=self.body.pipe, store=store, waitSeconds=10)
+    self.assertEqual(str(raised.exception), f"the secret could not be read from OpenBao: OpenBao has no {loginPath}")
+    self.assertEqual(self.body.send("question"), "none")
+
+  def testARevealOfAFieldTheEntryLacksSaysSo(self):
+    store = self.openBao(entries={loginPath: {"username": "toshiro"}})
+    with self.assertRaises(question.QuestionError) as raised:
+      question.reveal("Your login", loginPath, revealedFields, pipe=self.body.pipe, store=store, waitSeconds=10)
+    self.assertEqual(str(raised.exception), f"the secret could not be read from OpenBao: {loginPath} in OpenBao has no field password")
+
+  def testTheBodyRefusesARevealItCannotShow(self):
+    where = "store=https%3A%2F%2Fbao login=x path=services%2Fx"
+    self.assertEqual(self.refusal(f"ask title=Hi field=reveal,password,Password,,0 choice=OK {where}"),
+      "a question that reveals secrets offers no choices, only Close")
+    self.assertEqual(self.refusal(f"ask title=Hi field=reveal,password,Password,,0 field=text,site,Site,,1 {where}"),
+      "a question that reveals secrets only shows them; it asks for nothing")
+    self.assertEqual(self.refusal(f"ask title=Hi field=reveal,password,Password,hunter2,0 {where}"),
+      "the reveal field password is read from OpenBao, so it is given no value")
+    self.assertEqual(self.refusal("ask title=Hi field=reveal,password,Password,,0"),
+      "a question that reveals secrets names the store, login and path they are read from")
+
   def testAnEntryAlreadyInOpenBaoIsRefusedBeforeAsking(self):
     store = self.openBao(held={"services/atlassian/api"})
     with self.assertRaises(question.QuestionError) as raised:
@@ -281,7 +415,7 @@ class Questions(unittest.TestCase):
       "a question is already waiting or its answer has not been taken; withdraw it first")
 
   def testTheBodyRefusesAQuestionItCannotShow(self):
-    self.assertEqual(self.refusal("ask title=Hi field=date,when,When,,1 choice=OK"), 'unknown field kind "date"; known: pick,secret,text')
+    self.assertEqual(self.refusal("ask title=Hi field=date,when,When,,1 choice=OK"), 'unknown field kind "date"; known: pick,reveal,secret,text')
     self.assertEqual(self.refusal("ask title=Hi"), "a question offers 1 to 6 choices")
     self.assertEqual(self.refusal("ask choice=OK"), "a question needs a title")
     self.assertEqual(self.refusal("ask title=Hi field=secret,password,Token,hunter2,1 choice=OK"), "the secret field password starts empty")
