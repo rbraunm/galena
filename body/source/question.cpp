@@ -19,6 +19,14 @@ constexpr int fieldBaseID = 100;
 constexpr int choiceBaseID = 200;
 constexpr int showBaseID = 300;
 constexpr int copyBaseID = 400;
+// Glyphs of Segoe MDL2 Assets, the icon font Windows 10 and 11 both carry: an eye, a crossed eye, two pages, a tick
+// and a warning sign.
+const wchar_t* const showGlyph = L"\xE890";
+const wchar_t* const hideGlyph = L"\xED1A";
+const wchar_t* const copyGlyph = L"\xE8C8";
+const wchar_t* const copiedGlyph = L"\xE73E";
+const wchar_t* const notCopiedGlyph = L"\xE7BA";
+const wchar_t* const iconFontName = L"Segoe MDL2 Assets";
 constexpr std::size_t mostFields = 8;
 constexpr std::size_t mostChoices = 6;
 constexpr std::size_t mostOptions = 30;
@@ -305,7 +313,7 @@ Question parseQuestion(const std::string& spec) {
 QuestionWindow::QuestionWindow(const Question& asked, const SecretEntry& revealed, HWND notified, bool shown)
     : question(asked), bodyWindow(notified) {
   const HINSTANCE instance = GetModuleHandleW(nullptr);
-  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
+  INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES | ICC_WIN95_CLASSES};
   if (!InitCommonControlsEx(&controls)) {
     throw std::runtime_error("could not load the standard window controls");
   }
@@ -337,6 +345,25 @@ QuestionWindow::QuestionWindow(const Question& asked, const SecretEntry& reveale
   titleFont = CreateFontIndirectW(&heading);
   if (font == nullptr || titleFont == nullptr) {
     throw windowsFailure("make the question's font");
+  }
+  if (asked.reveals()) {
+    LOGFONTW icons = metrics.lfMessageFont;
+    icons.lfWeight = FW_NORMAL;
+    icons.lfHeight = MulDiv(icons.lfHeight, 6, 5);
+    wcscpy_s(icons.lfFaceName, iconFontName);
+    iconFont = CreateFontIndirectW(&icons);
+    if (iconFont == nullptr) {
+      throw windowsFailure("make the icon font");
+    }
+    const HDC screen = GetDC(nullptr);
+    const HGDIOBJ replaced = SelectObject(screen, iconFont);
+    wchar_t face[LF_FACESIZE]{};
+    GetTextFaceW(screen, LF_FACESIZE, face);
+    SelectObject(screen, replaced);
+    ReleaseDC(nullptr, screen);
+    if (std::wstring(face) != iconFontName) {
+      throw std::runtime_error("Windows has no Segoe MDL2 Assets font for the reveal's icons");
+    }
   }
   dark = appsUseDarkTheme();
   textColor = dark ? RGB(255, 255, 255) : GetSysColor(COLOR_WINDOWTEXT);
@@ -389,8 +416,10 @@ QuestionWindow::QuestionWindow(const Question& asked, const SecretEntry& reveale
       fieldControls.push_back(edit);
       showButtons.resize(index + 1);
       copyButtons.resize(index + 1);
-      showButtons[index] = addControl(L"BUTTON", L"Show", WS_TABSTOP | BS_PUSHBUTTON, 0, showBaseID + static_cast<int>(index), font);
-      copyButtons[index] = addControl(L"BUTTON", L"Copy", WS_TABSTOP | BS_PUSHBUTTON, 0, copyBaseID + static_cast<int>(index), font);
+      showButtons[index] = addControl(L"BUTTON", showGlyph, WS_TABSTOP | BS_PUSHBUTTON, 0, showBaseID + static_cast<int>(index), iconFont);
+      copyButtons[index] = addControl(L"BUTTON", copyGlyph, WS_TABSTOP | BS_PUSHBUTTON, 0, copyBaseID + static_cast<int>(index), iconFont);
+      addTip(showButtons[index], L"Show");
+      addTip(copyButtons[index], L"Copy");
     } else {
       const DWORD style = ES_AUTOHSCROLL | WS_TABSTOP | (field.kind == "secret" ? ES_PASSWORD : 0);
       const HWND edit = addControl(L"EDIT", widen(field.initial), style, WS_EX_CLIENTEDGE, id, font);
@@ -437,6 +466,9 @@ QuestionWindow::~QuestionWindow() {
   DestroyWindow(window);
   DeleteObject(font);
   DeleteObject(titleFont);
+  if (iconFont != nullptr) {
+    DeleteObject(iconFont);
+  }
   DeleteObject(backgroundBrush);
   DeleteObject(fieldBrush);
   wipe(outcome);
@@ -589,7 +621,7 @@ void QuestionWindow::layOut() {
     const bool pick = question.fields[index].kind == "pick";
     int fieldWidth = contentWidth;
     if (question.fields[index].kind == "reveal") {
-      const int buttonWidth = std::max(scaled(64), std::max(textWidth(L"Show"), textWidth(L"Hide")) + scaled(24));
+      const int buttonWidth = controlHeight;
       fieldWidth = contentWidth - 2 * (buttonWidth + gap);
       MoveWindow(showButtons[index], margin + fieldWidth + gap, y, buttonWidth, controlHeight, FALSE);
       MoveWindow(copyButtons[index], margin + fieldWidth + 2 * gap + buttonWidth, y, buttonWidth, controlHeight, FALSE);
@@ -711,7 +743,8 @@ void QuestionWindow::toggleShown(std::size_t index) {
   const HWND field = fieldControls[index];
   const bool hidden = SendMessageW(field, EM_GETPASSWORDCHAR, 0, 0) != 0;
   SendMessageW(field, EM_SETPASSWORDCHAR, hidden ? 0 : hiddenCharacter, 0);
-  SetWindowTextW(showButtons[index], hidden ? L"Hide" : L"Show");
+  SetWindowTextW(showButtons[index], hidden ? hideGlyph : showGlyph);
+  setTip(showButtons[index], hidden ? L"Hide" : L"Show");
   InvalidateRect(field, nullptr, TRUE);
 }
 
@@ -750,5 +783,38 @@ void QuestionWindow::copyShown(std::size_t index) {
     CloseClipboard();
   }
   SecureZeroMemory(text.data(), text.size() * sizeof(wchar_t));
-  SetWindowTextW(copyButtons[index], copied ? L"Copied" : L"Retry");
+  SetWindowTextW(copyButtons[index], copied ? copiedGlyph : notCopiedGlyph);
+  setTip(copyButtons[index], copied ? L"Copied" : L"Not copied: the clipboard was busy; try again");
+}
+
+// An icon button says what it does in a tip under the pointer.
+void QuestionWindow::addTip(HWND button, const wchar_t* words) {
+  if (tips == nullptr) {
+    tips = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr, WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT,
+      CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, window, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (tips == nullptr) {
+      throw windowsFailure("create the buttons' tips");
+    }
+    if (dark) {
+      check(SetWindowTheme(tips, L"DarkMode_Explorer", nullptr), "darken the tips");
+    }
+  }
+  TTTOOLINFOW tool{};
+  tool.cbSize = sizeof(tool);
+  tool.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+  tool.hwnd = window;
+  tool.uId = reinterpret_cast<UINT_PTR>(button);
+  tool.lpszText = const_cast<wchar_t*>(words);
+  if (!SendMessageW(tips, TTM_ADDTOOLW, 0, reinterpret_cast<LPARAM>(&tool))) {
+    throw std::runtime_error("could not give a button its tip");
+  }
+}
+
+void QuestionWindow::setTip(HWND button, const wchar_t* words) {
+  TTTOOLINFOW tool{};
+  tool.cbSize = sizeof(tool);
+  tool.hwnd = window;
+  tool.uId = reinterpret_cast<UINT_PTR>(button);
+  tool.lpszText = const_cast<wchar_t*>(words);
+  SendMessageW(tips, TTM_UPDATETIPTEXTW, 0, reinterpret_cast<LPARAM>(&tool));
 }

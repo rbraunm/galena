@@ -31,7 +31,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | `stopSpeaking()` | cuts off the line being spoken and drops the lines waiting behind it |
 | `ask(question, choices, fields, detail, secretPath, secretNotes, replaceSecret, waitSeconds)` | asks the owner at their desk, only for what must stay out of chat (a secret to type, something secured to show): a letter stands up out of a slot in Galena's head and the question opens when they click it. It takes typed, hidden or picked answers; the body writes secret answers to OpenBao itself, so they never cross the pipe or come back (see [Questions](#questions)) |
 | `awaitAnswer(waitSeconds)` | waits again for the answer to the question that is up |
-| `showSecret(title, secretPath, fields, detail, waitSeconds)` | shows the owner fields of an OpenBao entry (a login made for them, a key they need) through the letter in the slot: each hidden until they press **Show**, with **Copy**, and only **Close**; the body reads them from OpenBao itself (see [Questions](#questions)) |
+| `showSecret(title, secretPath, fields, detail, waitSeconds)` | shows the owner fields of an OpenBao entry (a login made for them, a key they need) through the letter in the slot: each hidden until they press the eye, with a copy button, and only **Close**; the body reads them from OpenBao itself (see [Questions](#questions)) |
 | `withdrawQuestion()` | takes down the question that is up |
 | `restartBody()` | starts the body, or replaces a running one with the build now on disk; it comes back where it was, and the Claude session carries on |
 | `reloadGalena()` | restarts these tools on the code now on disk and reports which were added, removed or changed |
@@ -182,8 +182,8 @@ the body, so when it closes the keyboard goes back to the window the person was 
   typed when the window closes and what it sent once it is sent.
 - **A secret shown to the person is read by the body.** `showSecret` names the OpenBao entry and the fields to show;
   the body reads them from OpenBao itself as the question goes up, and the letter appears once they are read (a read
-  that fails comes back as the reason, with nothing shown). Each field is masked in a read-only box with **Show** (and
-  **Hide**) and **Copy** beside it, and the window has only **Close**. Copy puts the value on the clipboard marked for
+  that fails comes back as the reason, with nothing shown). Each field is masked in a read-only box with an eye (crossed out once shown) and a copy icon beside it, each
+  named in a tip under the pointer, and the window has only **Close**. Copy puts the value on the clipboard marked for
   Windows to keep out of clipboard history and cloud sync. Nothing of it crosses the pipe, and the body clears it when
   the window closes.
 - **One question is up at a time.** `ask` waits up to `waitSeconds` (at most 1500); a question not answered by then

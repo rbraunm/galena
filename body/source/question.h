@@ -63,12 +63,16 @@ class QuestionWindow {
   LRESULT colorControl(HDC context, bool field) const;
   void toggleShown(std::size_t index);
   void copyShown(std::size_t index);
+  void addTip(HWND button, const wchar_t* words);
+  void setTip(HWND button, const wchar_t* words);
 
   Question question;
   HWND bodyWindow;
   HWND window = nullptr;
   HFONT font = nullptr;
   HFONT titleFont = nullptr;
+  HFONT iconFont = nullptr;
+  HWND tips = nullptr;
   UINT dpi = 96;
   bool dark = false;
   COLORREF textColor = 0;

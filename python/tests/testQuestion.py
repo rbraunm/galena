@@ -40,6 +40,7 @@ kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
 unicodeText = 13
 getPasswordCharacter = 0x00D2
+showGlyph, hideGlyph, copyGlyph, copiedGlyph = "\ue890", "\ued1a", "\ue8c8", "\ue73e"
 firstShowID = 300
 firstCopyID = 400
 loginPath = "services/example/login"
@@ -329,8 +330,9 @@ class Questions(unittest.TestCase):
     self.assertEqual((window.caption(cancelID), window.has(firstChoiceID)), ("Close", False))
     self.assertEqual(window.labels(), ["Your login", "Username", "Password"])
     self.assertEqual((window.hidden(0), window.hidden(1)), (True, True))
+    self.assertEqual(window.caption(firstShowID + 1), showGlyph)
     window.click(firstShowID + 1)
-    self.assertEqual((window.hidden(1), window.text(1), window.caption(firstShowID + 1)), (False, password, "Hide"))
+    self.assertEqual((window.hidden(1), window.text(1), window.caption(firstShowID + 1)), (False, password, hideGlyph))
     window.click(firstShowID + 1)
     self.assertTrue(window.hidden(1))
     window.click(cancelID)
@@ -344,8 +346,9 @@ class Questions(unittest.TestCase):
     store = self.openBao(entries={loginPath: {"username": "toshiro", "password": "copied-not-real"}})
     asked = self.revealing(store)
     window = self.opened()
+    self.assertEqual(window.caption(firstCopyID + 1), copyGlyph)
     window.click(firstCopyID + 1)
-    self.assertEqual((clipboardText(), window.caption(firstCopyID + 1)), ("copied-not-real", "Copied"))
+    self.assertEqual((clipboardText(), window.caption(firstCopyID + 1)), ("copied-not-real", copiedGlyph))
     self.assertEqual((clipboardDWORD("CanIncludeInClipboardHistory"), clipboardDWORD("CanUploadToCloudClipboard")), (0, 0))
     window.click(cancelID)
     asked.result(10)
