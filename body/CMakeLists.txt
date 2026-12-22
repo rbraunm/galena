@@ -11,6 +11,7 @@ add_executable(galena WIN32
   source/character.cpp
   source/commandPipe.cpp
   source/journal.cpp
+  source/offers.cpp
   source/place.cpp
   source/pets.cpp
   source/pose.cpp

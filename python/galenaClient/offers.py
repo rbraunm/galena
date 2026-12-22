@@ -47,6 +47,25 @@ class Offer:
     return f"{self.service}-{self.kind}-{self.until.astimezone(datetime.timezone.utc):%Y%m%dT%H%MZ}"
 
 
+def resetsValue(ends):
+  """The body's value for the free resets held, given when each ends (None for one that does not), or None for unknown."""
+  if ends is None:
+    return "unknown"
+  return ",".join("never" if end is None else str(int(end.timestamp())) for end in ends) or "none"
+
+
+def bodyValues(noted):
+  """The body's values for the offers noted. It shows one boost, Claude's largest."""
+  resetsOf = lambda service: resetsValue([offer.until for offer in noted if offer.service == service and offer.kind == "reset"])
+  boosts = [offer for offer in noted if offer.service == "claude" and offer.kind == "boost"]
+  largest = max(boosts, key=lambda offer: (offer.factor, offer.until), default=None)
+  return {"claudeResets": resetsOf("claude"), "voiceResets": resetsOf("voice"),
+    "claudeBoost": f"{largest.factor:g}@{int(largest.until.timestamp())}" if largest else "none"}
+
+
+unknownValues = {"claudeResets": "unknown", "voiceResets": "unknown", "claudeBoost": "unknown"}
+
+
 def offersPath():
   return os.path.join(os.environ["LOCALAPPDATA"], "galena", "usage", fileName)
 

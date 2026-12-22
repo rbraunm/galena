@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <deque>
 #include <filesystem>
 #include <memory>
@@ -64,6 +65,11 @@ struct Options {
   bool renderPetHover = false;
   std::optional<float> renderZoomies;
   std::optional<float> renderRewind;
+  OfferValues renderOffers;
+  std::optional<std::time_t> renderNow;
+  bool renderOfferHover = false;
+  std::optional<float> renderArriving;
+  std::optional<float> renderOpening;
   std::wstring mixPath;
   std::wstring mixInto;
 };
@@ -144,6 +150,10 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderPetHover = true;
       continue;
     }
+    if (name == L"--offerHover") {
+      options.renderOfferHover = true;
+      continue;
+    }
     if (index + 1 >= count) {
       throw std::runtime_error("unknown option or missing value: " + narrow(name));
     }
@@ -182,6 +192,15 @@ Options parseOptions(const std::vector<std::wstring>& arguments) {
       options.renderZoomies = numberOption(name, value, 0.0f, zoomiesSeconds);
     } else if (name == L"--rewind") {
       options.renderRewind = numberOption(name, value, 0.0f, rewindSeconds);
+    } else if (name == L"--claudeResets" || name == L"--codexResets" || name == L"--voiceResets" || name == L"--claudeBoost") {
+      const std::size_t offered = offerIndex(narrow(name.substr(2)));
+      options.renderOffers[offered] = offerValue(offered, narrow(name), narrow(value));
+    } else if (name == L"--now") {
+      options.renderNow = offerMoment("--now", narrow(value));
+    } else if (name == L"--arriving") {
+      options.renderArriving = numberOption(name, value, 0.0f, arrivalSeconds);
+    } else if (name == L"--opening") {
+      options.renderOpening = numberOption(name, value, 0.0f, openingSeconds);
     } else if (name == L"--mix") {
       options.mixPath = value;
     } else if (name == L"--into") {
@@ -458,6 +477,10 @@ class Body {
         overUsage = !overKnob && onUsage(lParam);
         overCodexPet = onCodexPet(shownFrame, pixelScale, clientPoint(lParam));
         overVoicePet = onVoicePet(shownFrame, pixelScale, clientPoint(lParam));
+        for (std::size_t index = 0; index < giftCount; ++index) {
+          overGift[index] = onGift(shownFrame, pixelScale, clientPoint(lParam), index);
+        }
+        overBoost = !onQuestionLetter(lParam) && onBoostSign(shownFrame, pixelScale, clientPoint(lParam));
         return 0;
       }
       case WM_MOUSELEAVE:
@@ -466,6 +489,8 @@ class Body {
         overUsage = false;
         overCodexPet = false;
         overVoicePet = false;
+        overGift.fill(false);
+        overBoost = false;
         return 0;
       case WM_MOUSEWHEEL: {
         const POINT onDesktop{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
@@ -880,6 +905,24 @@ class Body {
       reading.setAt = std::chrono::steady_clock::now();
       return "ok";
     }
+    if (verb == "offer") {
+      if (rest.empty()) {
+        std::string reply = "ok";
+        for (std::size_t index = 0; index < offerValueCount; ++index) {
+          reply += std::string(" ") + offerValueNames[index] + "=" + offerText(index, offers[index]);
+        }
+        return reply;
+      }
+      const size_t split = rest.find(' ');
+      if (split == std::string::npos) {
+        throw std::runtime_error("offer takes a value, claudeResets, codexResets, voiceResets or claudeBoost, and what is offered, "
+          "none or unknown");
+      }
+      const std::string name = rest.substr(0, split);
+      const std::size_t index = offerIndex(name);
+      takeOffer(index, offerValue(index, "offer " + name, rest.substr(split + 1)));
+      return "ok";
+    }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
     }
@@ -926,6 +969,24 @@ class Body {
       return;
     }
     throw std::runtime_error("pet reset takes the window that started over, codexSession or voice, not \"" + startedWindow + "\"");
+  }
+
+  // A reset gone before its end was used, and one more than before has just come; both are shown only to someone there
+  // to see it.
+  void takeOffer(std::size_t index, OfferValue next) {
+    const std::time_t clock = std::time(nullptr);
+    const OfferValue& last = offers[index];
+    if (index < giftCount && last.known && next.known && awake() && !motionReduced(settings.usage)) {
+      const int before = openResets(last, clock);
+      const int after = openResets(next, clock);
+      if (after < before) {
+        openingAt[index] = std::chrono::steady_clock::now();
+      } else if (after > before) {
+        arrivingAt[index] = std::chrono::steady_clock::now();
+      }
+    }
+    offers[index] = std::move(next);
+    offersSetAt[index] = std::chrono::steady_clock::now();
   }
 
   void startNextUtterance() {
@@ -1007,6 +1068,28 @@ class Body {
     return petsFrom(values, settings.usage, awake(), speaking, motion);
   }
 
+  Offers advanceOffers(std::chrono::steady_clock::time_point now, float elapsed, bool moving) {
+    const int holdSeconds = settings.usage.holdSeconds;
+    for (std::size_t index = 0; index < offerValueCount; ++index) {
+      if (offers[index].known && std::chrono::duration<float>(now - offersSetAt[index]).count() > static_cast<float>(holdSeconds)) {
+        offers[index] = OfferValue{};
+        note(std::string("the ") + offerValueNames[index] + " value was not refreshed for " + std::to_string(holdSeconds)
+          + " seconds; it is unknown now");
+      }
+    }
+    OfferMotion motion;
+    for (std::size_t index = 0; index < giftCount; ++index) {
+      giftPills[index] = fade(giftPills[index], overGift[index], elapsed);
+      motion.arriving[index] = secondsSince(arrivingAt[index], now, arrivalSeconds);
+      motion.opening[index] = secondsSince(openingAt[index], now, openingSeconds);
+    }
+    motion.giftPills = giftPills;
+    boostPill = fade(boostPill, overBoost, elapsed);
+    motion.boostPill = boostPill;
+    motion.moving = moving;
+    return offersFrom(offers, std::time(nullptr), motion);
+  }
+
   void tick() {
     try {
       const auto now = std::chrono::steady_clock::now();
@@ -1043,6 +1126,7 @@ class Body {
       const bool moving = settings.usage.ebb && isAwake && !motionReduced(settings.usage);
       frame.usage = advanceUsage(now, elapsed, moving);
       frame.pets = advancePets(now, elapsed, moving);
+      frame.offers = advanceOffers(now, elapsed, isAwake && !motionReduced(settings.usage));
       buttonPoint = powerButtonPoint(frame, pixelScale);
       knobAt = knobPoint(frame, pixelScale);
       shownFrame = frame;
@@ -1085,6 +1169,14 @@ class Body {
   std::optional<std::chrono::steady_clock::time_point> zoomiesAt;
   std::optional<std::chrono::steady_clock::time_point> rewindAt;
   int rewindFrom = 100;
+  OfferValues offers;
+  std::array<std::chrono::steady_clock::time_point, offerValueCount> offersSetAt{};
+  std::array<bool, giftCount> overGift{};
+  bool overBoost = false;
+  std::array<float, giftCount> giftPills{};
+  float boostPill = 0.0f;
+  std::array<std::optional<std::chrono::steady_clock::time_point>, giftCount> arrivingAt;
+  std::array<std::optional<std::chrono::steady_clock::time_point>, giftCount> openingAt;
   POINT pressStart{};
   Frame shownFrame;
   int volume = recordedVolume;
@@ -1143,6 +1235,17 @@ void renderStill(const Options& options) {
   motion.zoomies = options.renderZoomies;
   motion.rewind = options.renderRewind;
   frame.pets = petsFrom(options.renderPets, chosen, !options.renderAsleep, options.renderLevel > 0.0f, motion);
+  OfferMotion offerMotion;
+  offerMotion.giftPills.fill(options.renderOfferHover ? 1.0f : 0.0f);
+  offerMotion.boostPill = options.renderOfferHover ? 1.0f : 0.0f;
+  offerMotion.moving = !options.renderAsleep && !motionReduced(chosen);
+  for (std::size_t index = 0; index < giftCount; ++index) {
+    if (options.renderOffers[index].known) {
+      offerMotion.arriving[index] = options.renderArriving;
+      offerMotion.opening[index] = options.renderOpening;
+    }
+  }
+  frame.offers = offersFrom(options.renderOffers, options.renderNow.value_or(std::time(nullptr)), offerMotion);
   surface.draw(frame, options.scale);
   surface.savePNG(options.renderPath);
 }

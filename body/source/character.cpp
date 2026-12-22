@@ -59,6 +59,7 @@ const D2D1_COLOR_F tapeColor = D2D1::ColorF(0x6b3b1f);
 const D2D1_COLOR_F pencilColor = D2D1::ColorF(0xf5c518);
 const D2D1_COLOR_F woodColor = D2D1::ColorF(0xe9c896);
 const D2D1_COLOR_F paperColor = D2D1::ColorF(0xfffdf6);
+const D2D1_COLOR_F boostGreen = D2D1::ColorF(0x2fb344);
 constexpr float pillRight = 466.0f;
 constexpr float catHomeX = 414.0f;
 constexpr float catGroundY = 425.0f;
@@ -69,6 +70,14 @@ constexpr float birdX = 130.0f;
 constexpr float perchY = 51.0f;
 constexpr float emptyReel = 5.2f;
 constexpr float fullReel = 10.0f;
+constexpr float boostX = 78.0f;
+constexpr float boostY = 87.0f;
+constexpr float boostRadius = 15.0f;
+constexpr float bulbLineY = 61.0f;
+constexpr float bulbDrop = 16.0f;
+constexpr std::array<float, 8> bulbLinePins = {58.0f, 95.0f, 132.0f, 169.0f, 206.0f, 243.0f, 280.0f, 312.0f};
+constexpr int tallestStack = 3;
+constexpr float lidOverhang = 2.5f;
 using Antenna = std::array<D2D1_POINT_2F, 4>;
 constexpr Antenna antennaUp = {{{0.0f, 0.0f}, {0.0f, -16.0f}, {0.0f, -32.0f}, {0.0f, -46.0f}}};
 constexpr Antenna antennaBent = {{{0.0f, 0.0f}, {0.0f, -30.0f}, {6.0f, -42.0f}, {26.0f, -42.0f}}};
@@ -146,7 +155,24 @@ struct PillPart {
   D2D1_COLOR_F ink;
 };
 
-enum class PillSide { rightOf, leftOf };
+enum class PillSide { rightOf, leftOf, centredOn };
+
+struct Bezier {
+  D2D1_POINT_2F firstControl;
+  D2D1_POINT_2F secondControl;
+  D2D1_POINT_2F end;
+};
+
+struct Parcel {
+  float x;
+  float floorY;
+  float width;
+  float boxHeight;
+  float lidHeight;
+  float ribbonWidth;
+  float bow;
+  float edge;
+};
 
 struct Leg {
   float hipX;
@@ -273,7 +299,31 @@ class Painter {
     target->DrawGeometry(path.Get(), brush.Get(), width, roundStroke.Get());
   }
 
- // Until unclip, everything drawn stays inside the rounded box.
+  void loop(D2D1_POINT_2F start, const std::vector<Bezier>& bends, const D2D1_COLOR_F& fill, float outlineWidth) {
+    ComPtr<ID2D1PathGeometry> path;
+    ComPtr<ID2D1GeometrySink> sink;
+    check(factory->CreatePathGeometry(&path), "create a path");
+    check(path->Open(&sink), "open a path");
+    sink->BeginFigure(start, D2D1_FIGURE_BEGIN_FILLED);
+    for (const Bezier& bend : bends) {
+      sink->AddBezier(D2D1::BezierSegment(bend.firstControl, bend.secondControl, bend.end));
+    }
+    sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+    check(sink->Close(), "close a path");
+    useColor(fill, 1.0f);
+    target->FillGeometry(path.Get(), brush.Get());
+    useColor(outlineColor, 1.0f);
+    target->DrawGeometry(path.Get(), brush.Get(), outlineWidth, roundStroke.Get());
+  }
+
+  // Until unclip, everything drawn shows together at this opacity.
+  void fadeTo(float opacity) {
+    check(target->CreateLayer(&layer), "create the fading layer");
+    target->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+      D2D1::IdentityMatrix(), opacity), layer.Get());
+  }
+
+  // Until unclip, everything drawn stays inside the rounded box.
   void clipTo(float left, float top, float right, float bottom, float radius) {
     ComPtr<ID2D1RoundedRectangleGeometry> shape;
     check(factory->CreateRoundedRectangleGeometry(D2D1::RoundedRect(D2D1::RectF(left, top, right, bottom), radius, radius), &shape),
@@ -440,11 +490,30 @@ void drawUsageLight(Painter& painter, const UsageLight& usage, D2D1_POINT_2F cen
     usage.shown);
 }
 
-// A pill of labelled percents, each percent in the ink of its band, beside an anchor on the side given.
-void drawLabelPill(Painter& painter, const Lettering& lettering, const std::vector<PillPart>& parts, D2D1_POINT_2F anchor,
-    PillSide side, bool pinned, float opacity) {
+// A pill of words, its accents in inks of their own, beside an anchor on the side given or centred on it.
+void drawWordsPill(Painter& painter, const Lettering& lettering, const std::wstring& words, const std::vector<Accent>& accents,
+    D2D1_POINT_2F anchor, PillSide side, bool pinned, float opacity) {
   constexpr float pillHeight = 26.0f;
   constexpr float padding = 10.0f;
+  ComPtr<IDWriteTextLayout> layout;
+  check(lettering.factory->CreateTextLayout(words.c_str(), static_cast<UINT32>(words.size()), lettering.label, 400.0f, pillHeight,
+    &layout), "lay out the words");
+  for (const Accent& accent : accents) {
+    check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, accent.range), "embolden the words");
+  }
+  DWRITE_TEXT_METRICS metrics{};
+  check(layout->GetMetrics(&metrics), "measure the words");
+  const float width = metrics.width + 2.0f * padding;
+  const float left = side == PillSide::rightOf ? anchor.x : side == PillSide::leftOf ? anchor.x - width
+    : std::clamp(anchor.x - width / 2.0f, canvasWidth - pillRight, pillRight - width);
+  const D2D1_RECT_F pill = D2D1::RectF(left, anchor.y - pillHeight / 2.0f, left + width, anchor.y + pillHeight / 2.0f);
+  painter.pill(pill, shellColor, pinned ? outlineColor : knobInkColor, pinned ? 2.6f : 1.8f, opacity);
+  painter.layout(layout.Get(), D2D1::Point2F(left + padding, pill.top), accents, outlineColor, opacity);
+}
+
+// A pill of labelled percents, each percent in the ink of its band.
+void drawLabelPill(Painter& painter, const Lettering& lettering, const std::vector<PillPart>& parts, D2D1_POINT_2F anchor,
+    PillSide side, bool pinned, float opacity) {
   std::wstring words;
   std::vector<Accent> accents;
   for (const PillPart& part : parts) {
@@ -456,19 +525,7 @@ void drawLabelPill(Painter& painter, const Lettering& lettering, const std::vect
     accents.push_back(Accent{DWRITE_TEXT_RANGE{static_cast<UINT32>(words.size()), static_cast<UINT32>(value.size())}, part.ink});
     words += value;
   }
-  ComPtr<IDWriteTextLayout> layout;
-  check(lettering.factory->CreateTextLayout(words.c_str(), static_cast<UINT32>(words.size()), lettering.label, 400.0f, pillHeight,
-    &layout), "lay out the usage");
-  for (const Accent& accent : accents) {
-    check(layout->SetFontWeight(DWRITE_FONT_WEIGHT_SEMI_BOLD, accent.range), "embolden the usage");
-  }
-  DWRITE_TEXT_METRICS metrics{};
-  check(layout->GetMetrics(&metrics), "measure the usage");
-  const float width = metrics.width + 2.0f * padding;
-  const float left = side == PillSide::rightOf ? anchor.x : anchor.x - width;
-  const D2D1_RECT_F pill = D2D1::RectF(left, anchor.y - pillHeight / 2.0f, left + width, anchor.y + pillHeight / 2.0f);
-  painter.pill(pill, shellColor, pinned ? outlineColor : knobInkColor, pinned ? 2.6f : 1.8f, opacity);
-  painter.layout(layout.Get(), D2D1::Point2F(left + padding, pill.top), accents, outlineColor, opacity);
+  drawWordsPill(painter, lettering, words, accents, anchor, side, pinned, opacity);
 }
 
 struct CatPlace {
@@ -776,6 +833,176 @@ void drawVoicePill(Painter& painter, const Lettering& lettering, const Frame& fr
     bird.pill);
 }
 
+// A free reset is a wrapped present sized for whoever gets it: a big box on the floor under Galena, a small flat one
+// beside the cat, and a slim one beside the bird, which alone moves with the head.
+constexpr std::array<Parcel, giftCount> parcels = {{
+  {200.0f, 426.0f, 46.0f, 30.0f, 10.0f, 9.0f, 15.0f, 3.6f},
+  {318.0f, 426.0f, 32.0f, 12.0f, 7.0f, 6.0f, 10.0f, 3.2f},
+  {80.0f, 51.0f, 15.0f, 18.0f, 6.0f, 4.0f, 7.5f, 2.6f}}};
+
+float parcelHeight(const Parcel& parcel) {
+  return parcel.boxHeight + parcel.lidHeight;
+}
+
+float giftTop(const Frame& frame, std::size_t index) {
+  const int stacked = std::min(frame.offers.gifts[index].count, tallestStack);
+  return -static_cast<float>(stacked) * parcelHeight(parcels[index]) - parcels[index].bow;
+}
+
+D2D1::Matrix3x2F giftPlacement(const Frame& frame, float scale, std::size_t index) {
+  return D2D1::Matrix3x2F::Translation(parcels[index].x, parcels[index].floorY)
+    * (index == voiceGift ? headPlacement(frame, scale) : groundMatrix(scale));
+}
+
+void drawParcelPart(Painter& painter, const Parcel& parcel, float halfWidth, float height, const D2D1_COLOR_F& paper,
+    const D2D1_COLOR_F& ribbon) {
+  painter.roundedFill(-halfWidth, -height, halfWidth, 0.0f, 2.5f, paper);
+  painter.rectangle(-parcel.ribbonWidth / 2.0f, -height, parcel.ribbonWidth / 2.0f, 0.0f, ribbon);
+  painter.outline(-halfWidth, -height, halfWidth, 0.0f, 2.5f, parcel.edge);
+}
+
+void drawParcelBox(Painter& painter, const Parcel& parcel, const D2D1_COLOR_F& ribbon) {
+  drawParcelPart(painter, parcel, parcel.width / 2.0f, parcel.boxHeight, shadeColor, ribbon);
+}
+
+void drawParcelLid(Painter& painter, const Parcel& parcel, const D2D1_COLOR_F& ribbon) {
+  drawParcelPart(painter, parcel, parcel.width / 2.0f + lidOverhang, parcel.lidHeight, shellColor, ribbon);
+}
+
+void drawBow(Painter& painter, const Parcel& parcel, const D2D1_COLOR_F& ribbon) {
+  const auto at = [&parcel](float x, float y) { return D2D1::Point2F(x * parcel.bow, y * parcel.bow - parcel.lidHeight); };
+  for (const float side : {-1.0f, 1.0f}) {
+    painter.loop(at(0.0f, 0.0f), {Bezier{at(side * 0.15f, -0.75f), at(side * 0.85f, -1.2f), at(side * 1.1f, -0.75f)},
+      Bezier{at(side * 1.3f, -0.35f), at(side * 0.8f, 0.0f), at(0.0f, 0.0f)}}, ribbon, parcel.edge * 0.8f);
+  }
+  painter.ellipse(at(0.0f, -0.12f), parcel.bow * 0.34f, parcel.bow * 0.3f, outlineColor);
+  painter.ellipse(at(0.0f, -0.12f), parcel.bow * 0.18f, parcel.bow * 0.14f, ribbon);
+}
+
+// The present being used: its lid goes up and off, a blue light rises out of the box, and all of it fades.
+void drawOpening(ID2D1RenderTarget* target, Painter& painter, const Parcel& parcel, float seconds, const D2D1::Matrix3x2F& place) {
+  const float progress = std::min(1.0f, seconds / openingSeconds);
+  const float rise = 1.0f - (1.0f - progress) * (1.0f - progress);
+  target->SetTransform(place);
+  painter.fadeTo(std::min(1.0f, 2.5f * (1.0f - progress)));
+  const D2D1_POINT_2F light = D2D1::Point2F(0.0f, -parcel.boxHeight - parcel.width * 0.7f * rise);
+  painter.glow(light, parcel.width * 0.12f, parcel.width * 0.16f, glowGain, calmLight, 1.0f);
+  painter.ellipse(light, parcel.width * 0.11f, parcel.width * 0.11f, outlineColor);
+  painter.shine(light, parcel.width * 0.08f, mixed(calmLight, white, 0.7f), calmLight, 1.0f);
+  drawParcelBox(painter, parcel, calmLight);
+  target->SetTransform(D2D1::Matrix3x2F::Rotation(55.0f * rise)
+    * D2D1::Matrix3x2F::Translation(parcel.width * 0.9f * rise, -parcel.boxHeight - parcel.width * 0.8f * rise) * place);
+  drawParcelLid(painter, parcel, calmLight);
+  drawBow(painter, parcel, calmLight);
+  painter.unclip();
+}
+
+// Presents stand in a stack, the one to use first on top and the only one with a bow. On its last day a present's ribbon
+// is amber, and the top one's lid sits askew.
+void drawGift(ID2D1RenderTarget* target, Painter& painter, const Frame& frame, float scale, std::size_t index) {
+  const GiftStack& gift = frame.offers.gifts[index];
+  if (gift.count == 0 && !gift.opening) {
+    return;
+  }
+  const Parcel& parcel = parcels[index];
+  const D2D1::Matrix3x2F floor = giftPlacement(frame, scale, index);
+  const int stacked = std::min(gift.count, tallestStack);
+  if (index != voiceGift) {
+    target->SetTransform(floor);
+    painter.ellipse(D2D1::Point2F(0.0f, 0.0f), parcel.width * 0.62f, 3.6f, shadowColor, 0.14f);
+  }
+  for (int below = 0; below < stacked; ++below) {
+    const int order = stacked - 1 - below;
+    const bool top = order == 0;
+    const bool lastDay = order < gift.lastDayCount;
+    const D2D1_COLOR_F& ribbon = lastDay ? amberLight : calmLight;
+    float lift = 0.0f;
+    if (top && gift.arriving) {
+      const float progress = std::min(1.0f, *gift.arriving / arrivalSeconds);
+      lift = 40.0f * (1.0f - progress) * (1.0f - progress) * std::abs(std::cos(progress * 2.5f * pi));
+    }
+    const D2D1::Matrix3x2F place = D2D1::Matrix3x2F::Translation(below % 2 == 0 ? 0.0f : parcel.width * 0.08f,
+      -static_cast<float>(below) * parcelHeight(parcel) - lift) * floor;
+    target->SetTransform(place);
+    drawParcelBox(painter, parcel, ribbon);
+    target->SetTransform(D2D1::Matrix3x2F::Rotation(top && lastDay ? -9.0f : 0.0f, D2D1::Point2F(-parcel.width / 2.0f - lidOverhang, 0.0f))
+      * D2D1::Matrix3x2F::Translation(0.0f, -parcel.boxHeight) * place);
+    drawParcelLid(painter, parcel, ribbon);
+    if (top) {
+      drawBow(painter, parcel, ribbon);
+    }
+  }
+  if (gift.opening) {
+    drawOpening(target, painter, parcel, *gift.opening,
+      D2D1::Matrix3x2F::Translation(0.0f, -static_cast<float>(stacked) * parcelHeight(parcel)) * floor);
+  }
+}
+
+void drawGiftPill(Painter& painter, const Lettering& lettering, const Frame& frame, std::size_t index) {
+  const GiftStack& gift = frame.offers.gifts[index];
+  if (gift.count == 0 || gift.pill <= 0.0f) {
+    return;
+  }
+  const D2D1_POINT_2F above = D2D1::Point2F(parcels[index].x, parcels[index].floorY + giftTop(frame, index) - 18.0f);
+  const D2D1_POINT_2F anchor = index == voiceGift
+    ? (headTransform(frame) * D2D1::Matrix3x2F::Translation(0.0f, -frame.hopHeight)).TransformPoint(above) : above;
+  drawWordsPill(painter, lettering, gift.words, {}, anchor, PillSide::centredOn, false, gift.pill);
+}
+
+// The string hangs in swags along the inside of the face's top edge, a bulb at the foot of each.
+void drawChristmasLights(Painter& painter, const Frame& frame) {
+  const std::array<D2D1_COLOR_F, 4> bulbColors = {amberLight, boostGreen, redLight, calmLight};
+  for (std::size_t index = 0; index + 1 < bulbLinePins.size(); ++index) {
+    const float left = bulbLinePins[index];
+    const float right = bulbLinePins[index + 1];
+    const float third = (right - left) / 3.0f;
+    painter.curve(D2D1::Point2F(left, bulbLineY), D2D1::Point2F(left + third, bulbLineY + 11.0f),
+      D2D1::Point2F(right - third, bulbLineY + 11.0f), D2D1::Point2F(right, bulbLineY), outlineColor, 2.2f);
+  }
+  for (std::size_t index = 0; index + 1 < bulbLinePins.size(); ++index) {
+    const D2D1_POINT_2F bulb = D2D1::Point2F((bulbLinePins[index] + bulbLinePins[index + 1]) / 2.0f, bulbLineY + bulbDrop);
+    const D2D1_COLOR_F& color = bulbColors[index % bulbColors.size()];
+    const float wave = frame.offers.boost->twinkles ? std::sin(frame.seconds * 1.6f + static_cast<float>(index) * 2.1f) : 0.0f;
+    const float brightness = 0.8f + 0.2f * wave;
+    painter.glow(bulb, 5.0f, 4.5f, 1.1f * brightness, color, 1.0f);
+    painter.rectangle(bulb.x - 2.4f, bulb.y - 8.5f, bulb.x + 2.4f, bulb.y - 4.0f, outlineColor);
+    painter.ellipse(bulb, 5.5f, 6.9f, outlineColor);
+    painter.ellipse(bulb, 3.7f, 5.1f, mixed(color, white, 0.25f * brightness));
+  }
+}
+
+void drawBoostCircle(ID2D1RenderTarget* target, Painter& painter, const Lettering& lettering, const Frame& frame,
+    const D2D1::Matrix3x2F& headWorld) {
+  const D2D1_POINT_2F center = D2D1::Point2F(boostX, boostY);
+  painter.ellipse(center, boostRadius, boostRadius, outlineColor);
+  painter.ellipse(center, boostRadius - 2.8f, boostRadius - 2.8f, boostGreen);
+  const std::wstring& factor = frame.offers.boost->factor;
+  const float size = factor.size() <= 2 ? 0.9f : 0.6f;
+  target->SetTransform(D2D1::Matrix3x2F::Scale(size, size, center) * headWorld);
+  painter.text(factor, D2D1::RectF(boostX - 40.0f, boostY - 17.0f, boostX + 40.0f, boostY + 15.0f), lettering.number, outlineColor, 1.0f);
+  target->SetTransform(headWorld);
+}
+
+void drawBoostSign(ID2D1RenderTarget* target, Painter& painter, const Lettering& lettering, const Frame& frame,
+    const D2D1::Matrix3x2F& headWorld) {
+  switch (frame.offers.boost->skin) {
+    case BoostSkin::christmasLights:
+      drawChristmasLights(painter, frame);
+      return;
+    case BoostSkin::circle:
+      drawBoostCircle(target, painter, lettering, frame, headWorld);
+      return;
+  }
+}
+
+void drawBoostPill(Painter& painter, const Lettering& lettering, const Frame& frame, const D2D1::Matrix3x2F& head) {
+  const BoostSign& sign = *frame.offers.boost;
+  const bool circle = sign.skin == BoostSkin::circle;
+  const D2D1_POINT_2F anchor = circle ? D2D1::Point2F(boostX + boostRadius + 6.0f, boostY) : D2D1::Point2F(250.0f, 30.0f);
+  drawWordsPill(painter, lettering, sign.words, {}, head.TransformPoint(anchor), circle ? PillSide::rightOf : PillSide::centredOn, false,
+    sign.pill);
+}
+
 void drawEye(Painter& painter, const Frame& frame) {
   if (frame.powerButton) {
     drawPowerButton(painter, frame);
@@ -834,6 +1061,27 @@ bool onVoicePet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
   return local.x >= -27.0f && local.x <= 39.0f && local.y >= -45.0f && local.y <= 2.0f;
 }
 
+bool onGift(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint, std::size_t gift) {
+  D2D1::Matrix3x2F toGift = giftPlacement(frame, scale, gift);
+  if (frame.offers.gifts[gift].count == 0 || !toGift.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F local = toGift.TransformPoint(canvasPoint);
+  return std::abs(local.x) <= parcels[gift].width / 2.0f + lidOverhang + 2.0f && local.y >= giftTop(frame, gift) && local.y <= 2.0f;
+}
+
+bool onBoostSign(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
+  D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
+  if (!frame.offers.boost || !toHead.Invert()) {
+    return false;
+  }
+  const D2D1_POINT_2F onHead = toHead.TransformPoint(canvasPoint);
+  if (frame.offers.boost->skin == BoostSkin::circle) {
+    return std::hypot(onHead.x - boostX, onHead.y - boostY) <= boostRadius;
+  }
+  return onHead.x >= faceLeft && onHead.x <= 322.0f && onHead.y >= bulbLineY - 10.0f && onHead.y <= bulbLineY + bulbDrop + 10.0f;
+}
+
 bool onLetter(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint) {
   D2D1::Matrix3x2F toHead = headPlacement(frame, scale);
   if (!frame.question || !toHead.Invert()) {
@@ -864,6 +1112,8 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
 
   target->SetTransform(world);
   drawLegs(painter, head, frame);
+  drawGift(target, painter, frame, scale, claudeGift);
+  drawGift(target, painter, frame, scale, codexGift);
   if (catShown(frame.pets.codex)) {
     drawCodexPet(target, painter, lettering, frame, ground);
   }
@@ -882,11 +1132,15 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   drawMouth(painter, frame);
   painter.unclip();
   painter.outline(faceLeft, 56.0f, 322.0f, 252.0f, 32.0f, 10.0f);
+  if (frame.offers.boost) {
+    drawBoostSign(target, painter, lettering, frame, head * world);
+  }
   drawEye(painter, frame);
   drawKnob(painter, frame);
   if (frame.question) {
     drawLetter(painter);
   }
+  drawGift(target, painter, frame, scale, voiceGift);
   if (frame.pets.voice.used) {
     drawVoicePet(target, painter, frame, head * world);
   }
@@ -906,9 +1160,15 @@ void drawCharacter(ID2D1Factory* factory, ID2D1RenderTarget* target, const Lette
   if (frame.pets.voice.used && frame.pets.voice.pill > 0.0f) {
     drawVoicePill(painter, lettering, frame, head);
   }
+  if (frame.offers.boost && frame.offers.boost->pill > 0.0f) {
+    drawBoostPill(painter, lettering, frame, head);
+  }
   target->SetTransform(ground);
   if (catShown(frame.pets.codex) && frame.pets.codex.pill > 0.0f) {
     drawCodexPill(painter, lettering, frame);
+  }
+  for (std::size_t index = 0; index < giftCount; ++index) {
+    drawGiftPill(painter, lettering, frame, index);
   }
   target->SetTransform(D2D1::Matrix3x2F::Identity());
 }

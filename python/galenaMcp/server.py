@@ -189,6 +189,7 @@ def noteOffer(service: str, kind: str, until: str, factor: float | None = None) 
     book = offers.OfferBook(offers.offersPath())
     now = datetime.datetime.now(datetime.timezone.utc)
     book.note(offers.Offer(service, kind, offers.parseMoment(until), factor), now)
+    usage.resend.now()
     return {"offers": [offer.offerID for offer in book.current(now)]}
   return attempt(note)
 
@@ -199,6 +200,7 @@ def forgetOffer(offerID: str) -> dict:
   def forget():
     book = offers.OfferBook(offers.offersPath())
     book.forget(offerID)
+    usage.resend.now()
     return {"offers": [offer.offerID for offer in book.current(datetime.datetime.now(datetime.timezone.utc))]}
   return attempt(forget)
 

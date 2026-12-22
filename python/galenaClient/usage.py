@@ -348,6 +348,20 @@ def show(values, pipe=body.pipeName):
     body.sendCommand(f"usage {name} {'unknown' if value is None else value}", pipe)
 
 
+def notedValues(offerBook, now):
+  """The body's values for the offers noted in offerBook, unknown when it cannot be read."""
+  try:
+    return offers.bodyValues(offerBook.current(now))
+  except (offers.OfferError, OSError) as error:
+    log.warning(f"the offers noted are unknown: {error}")
+    return offers.unknownValues
+
+
+def showOffers(values, pipe=body.pipeName):
+  for name, value in values.items():
+    body.sendCommand(f"offer {name} {value}", pipe)
+
+
 def observeResets(resets, usage, now):
   """Tells resets the next reset of each window the usage reports, and returns the names of the windows that started
   over."""
@@ -367,7 +381,7 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
   jitter), backing off up to longestBackOff while asking fails, and sends the values every refresh seconds so that a
   restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why. Each answer is
   also given to resets, when there is one, to notice a week starting over, and to offerBook, when there is one, to
-  notice a free reset being used."""
+  notice a free reset being used; the offers it holds are sent with the values."""
   stop = stop or threading.Event()
   woken = resend.listen()
   usage = None
@@ -394,6 +408,8 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
       if values != shown:
         log.info("the usage shown is " + ", ".join(f"{name} {values[name] if values[name] is not None else 'unknown'}" for name in lightNames))
         shown = values
+      if offerBook is not None:
+        showOffers(notedValues(offerBook, datetime.datetime.now(datetime.timezone.utc)), pipe)
     except body.BodyNotRunning:
       pass
     except body.BodyError as error:

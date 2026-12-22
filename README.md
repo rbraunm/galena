@@ -269,7 +269,7 @@ reports its free resets in the answer above (`rateLimitResetCredits`). `claude.e
 shows both under Settings > Usage, so Claude's are noted by hand with the `noteOffer` tool and kept in
 `%LOCALAPPDATA%\galena\usage\offers.json`; with none noted, there may still be one. A noted offer is dropped once it
 ends. A free Claude reset is also dropped once used: the week falls by more than 5 points to 5% or less with its reset
-time unchanged. `forgetOffer` drops one by hand. The body shows none of this yet.
+time unchanged. `forgetOffer` drops one by hand. The body shows them as presents and a sign (see **Presents and boosts**).
 
 ### Pets
 
@@ -300,6 +300,27 @@ The tools send them their values: the cat's from the Codex read above, the bird'
 whole percent of the month's credits used, 100 only once none are left. The canvas has room above the head so the bird
 can hover while Galena hops.
 
+### Presents and boosts
+
+**A free reset is a wrapped present**, one for each reset held, sized for whoever gets it: a big box on the floor under
+Galena for Claude, a small flat one beside the cat for Codex, and a slim one on Galena's head beside the bird for
+ElevenLabs. Several stand in a stack, the one to use first on top (three are drawn at most; the words give the count).
+On its last day a present's ribbon turns from blue to amber and the top one's lid sits askew. Pointing at a present
+shows whose it is and how long is left, `Claude reset · 3 days left`, or on the last day `use by` and the time. A new
+present drops in; one gone before its end was used, and opens: the lid goes up, a blue light rises out and it fades. One
+forgotten by hand opens the same way. One that ends is simply gone.
+
+**While Claude's usage goes further**, Galena's face carries a sign of it: a string of Christmas lights along its top
+edge in December and January, and a green circle with the factor (`2×`) in the corner for the rest of the year. Pointing
+at it shows the factor and when it ends. `seasons` in `offers.cpp` holds which months wear which sign, so another season
+is one line there and its drawing. A boost noted for another service is given by `readPlans` but not shown.
+
+![Presents and Christmas lights, pointed at, a last day with a stack, one being opened, and the circle](docs/presents.png)
+
+Dormant or under reduced motion the lights hold still and presents come and go without their movements. The values come
+with the `offer` command and are held for `usageHoldSeconds`; the tools send what Codex reports and what is noted with
+`noteOffer`, at once and again every minute.
+
 ### Options
 
 | Option | Does |
@@ -311,7 +332,7 @@ can hover while Galena hops.
 | `--diagnostic` | shows the session's server in a terminal on every start |
 | `--silent` | plays silence of each line's length, so the body acts without sound |
 | `--hidden` | shows no window |
-| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the letter of a waiting question, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind |
+| `--render <file.png> [--mood <mood>] [--link <link>] [--level <0-1>] [--seconds <n>] [--asleep] [--button] [--question] [--volume <0-200>] [--turning] [--usageWeek <0-100 or unknown>] [--usageFable <0-100 or unknown>] [--hover] [--pinned]` | writes one still picture and exits; `--level` opens the mouth as speech of that loudness would, `--asleep` draws it dormant, `--button` draws the power button, `--question` the letter of a waiting question, `--volume` turns the knob, `--turning` shows it being turned, `--usageWeek` and `--usageFable` set the usage lights (unknown by default), `--hover` shows them as under the pointer, with their words, `--pinned` as pinned; `--seconds` is also where the lights are in their breath. `--petSession`, `--petWeek` and `--petVoice` (0-100 or unknown) set the pets, `--petHover` shows their words, `--zoomies <0-4>` and `--rewind <0-2.5>` are seconds into the cat's run and the bird's rewind. `--claudeResets`, `--codexResets`, `--voiceResets` and `--claudeBoost` take what the `offer` command does, `--now <seconds since 1970>` is the time they are drawn at (the present by default), `--offerHover` shows their words, and `--arriving <0-1>` and `--opening <0-1.8>` are seconds into a present's coming and its opening |
 | `--mix <recording.wav> --into <file.wav> [--volume <0-200>]` | writes the recording as Galena would play it at that volume (100 by default) and exits |
 
 A run that shows no window (`--hidden`, `--render`, `--mix`) reports a failure on its error output alone; any other
@@ -347,6 +368,9 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `pet` | `ok codexSession=<0-100 or unknown> codexWeek=<...> voice=<...>` | the percents used the pets show |
 | `pet <codexSession, codexWeek or voice> <0-100 or unknown>` | `ok` | sets one pet value, for `usageHoldSeconds`; it is not kept |
 | `pet reset <codexSession or voice>` | `ok` | a window started over: the cat runs, or the bird rewinds from the value it showed (from full when it showed none); nothing while Galena is dormant |
+| `offer` | `ok claudeResets=<times, none or unknown> codexResets=<...> voiceResets=<...> claudeBoost=<factor>@<time>, none or unknown` | the free resets held and the boost, as shown |
+| `offer <claudeResets, codexResets or voiceResets> <times, none or unknown>` | `ok` | sets when each free reset held must be used by, comma separated, in whole seconds since 1970 or `never`, for `usageHoldSeconds`; it is not kept |
+| `offer claudeBoost <<factor>@<time>, none or unknown>` | `ok` | sets how many times as far Claude's usage goes and until when, as `2@1767484800`, for `usageHoldSeconds`; it is not kept |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

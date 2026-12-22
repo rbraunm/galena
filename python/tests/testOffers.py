@@ -5,6 +5,7 @@ import threading
 import unittest
 
 from galenaClient import codexUsage, offers, plans, usage, voice
+from runningBody import RunningBody
 
 utc = datetime.timezone.utc
 now = datetime.datetime(2026, 12, 22, 0, 0, tzinfo=utc)
@@ -108,6 +109,35 @@ class UsedReset(Book):
     before = len(self.book.load())
     usage.watchUsage(read=read, pipe="galenaTestNoBody", stop=stop, poll=0.05, jitter=0, refresh=0.02, offerBook=self.book)
     self.assertEqual(len(self.book.load()), before - 1)
+
+
+class ShownOffers(Book):
+  def testTheWatcherShowsWhatIsNotedOnTheBody(self):
+    running = RunningBody(os.path.join(os.path.dirname(self.path), "place.txt"))
+    self.addCleanup(running.close)
+    noted = datetime.datetime.now(utc)
+    ends = [datetime.datetime(2100, 1, number, tzinfo=utc) for number in (1, 2, 3, 4)]
+    for offer in (offers.Offer("claude", "reset", ends[1]), offers.Offer("claude", "reset", ends[0]), offers.Offer("voice", "reset", ends[2]),
+        offers.Offer("claude", "boost", ends[3], 2), offers.Offer("claude", "boost", ends[0], 1.5), offers.Offer("codex", "boost", ends[0], 3)):
+      self.book.note(offer, noted)
+    stop = threading.Event()
+
+    def read():
+      stop.set()
+      return usage.Usage(None, {"Fable": None})
+
+    with self.assertLogs("galena.usage", "INFO"):
+      usage.watchUsage(read=read, pipe=running.pipe, stop=stop, poll=0.05, jitter=0, refresh=0.02, offerBook=self.book)
+    self.assertEqual(running.send("offer"),
+      "claudeResets=4102444800,4102531200 codexResets=unknown voiceResets=4102617600 claudeBoost=2@4102704000")
+
+  def testNothingNotedIsNoneAndABookThatCannotBeReadIsUnknown(self):
+    self.assertEqual(usage.notedValues(self.book, now), {"claudeResets": "none", "voiceResets": "none", "claudeBoost": "none"})
+    with open(self.path, "w", encoding="utf-8") as stored:
+      stored.write("not JSON")
+    with self.assertLogs("galena.usage", "WARNING"):
+      self.assertEqual(usage.notedValues(self.book, now),
+        {"claudeResets": "unknown", "voiceResets": "unknown", "claudeBoost": "unknown"})
 
 
 class EveryPlan(Book):

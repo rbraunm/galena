@@ -183,8 +183,28 @@ class WatchedCodexUsage(unittest.TestCase):
 
     with mock.patch.object(body, "sendCommand", lambda line, pipe: sent.append(line) or ""), self.assertLogs("galena.usage", "INFO"):
       codexUsage.watchCodexUsage(watch, read=read, pipe="galenaTestCodex", stop=stop, poll=0.05, jitter=0, refresh=1)
-    self.assertEqual(sent, ["pet codexSession 0", "pet codexWeek 30", "pet reset codexSession", "pet codexSession 1",
-      "pet codexWeek 30"])
+    self.assertEqual(sent, ["pet codexSession 0", "pet codexWeek 30", "offer codexResets none", "pet reset codexSession",
+      "pet codexSession 1", "pet codexWeek 30", "offer codexResets none"])
+
+  def testTheFreeResetsHeldAreShownAndUnknownWhenTheReadFails(self):
+    running = self.startBody()
+    ends = datetime.datetime(2100, 1, 1, tzinfo=utc)
+    held = codexUsage.CodexUsage(None, None, (ends, None))
+    outcomes = [held, usage.UsageError("no answer")]
+    offered = []
+    stop = threading.Event()
+
+    def read():
+      if len(outcomes) == 1:
+        offered.append(running.send("offer"))
+        stop.set()
+        raise outcomes[0]
+      return outcomes.pop(0)
+
+    with self.assertLogs("galena.usage.codex", "INFO"):
+      codexUsage.watchCodexUsage(None, read=read, pipe=running.pipe, stop=stop, poll=0.05, jitter=0, refresh=0.02)
+    self.assertEqual(offered, ["claudeResets=unknown codexResets=4102444800,never voiceResets=unknown claudeBoost=unknown"])
+    self.assertEqual(running.send("offer"), "claudeResets=unknown codexResets=unknown voiceResets=unknown claudeBoost=unknown")
 
   def testAResendSendsTheValuesAtOnce(self):
     running = self.startBody()

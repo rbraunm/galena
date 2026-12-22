@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from galenaClient import body
+from galenaClient import body, offers
 from galenaClient import resets as resetsModule
 from galenaClient import usage
 from galenaClient.usage import KillingJob, UsageError, field, percentOf, signInEnvironment, wholePercent
@@ -235,6 +235,7 @@ def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=N
       shown = values
     try:
       show(values, pipe)
+      usage.showOffers({"codexResets": offers.resetsValue(codex.freeResets if codex is not None else None)}, pipe)
     except body.BodyNotRunning:
       pass
     except body.BodyError as error:

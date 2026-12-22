@@ -25,3 +25,5 @@ bool onLetter(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onUsagePanel(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onCodexPet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
 bool onVoicePet(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);
+bool onGift(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint, std::size_t gift);
+bool onBoostSign(const Frame& frame, float scale, D2D1_POINT_2F canvasPoint);

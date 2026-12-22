@@ -251,7 +251,8 @@ function Get-BodyPictures {
       ' detail=' + (ConvertTo-Encoded 'It goes to OpenBao and never comes back to the session.') +
       ' ' + (ConvertTo-Field @('secret', 'token', 'Token', '') $true @()) +
       ' ' + (ConvertTo-Field @('pick', 'lasts', 'Expires in', '90 days') $true @('30 days', '90 days', 'A year')) +
-      ' choice=' + (ConvertTo-Encoded 'Save it')
+      ' choice=' + (ConvertTo-Encoded 'Save it') +
+      ' store=' + (ConvertTo-Encoded 'https://openbao.example') + ' login=example path=example'
     Send-BodyCommand $pipe $ask | Out-Null
     Send-BodyCommand $pipe 'open' | Out-Null
     $window = [IntPtr]::Zero
@@ -344,6 +345,16 @@ try {
     (New-Still 'a new month: rewinding' @('--petVoice', '0', '--rewind', '0.5')),
     (New-Still 'pointed at' @('--petVoice', '50', '--petHover'))
   ) 4 1.6 @(92, 15, 268, 122)
+
+  # 1797706800 is 2026-12-19 and 1784487600 is 2026-07-19; the resets and the boost are placed around them.
+  $everyone = @('--petSession', '30', '--petWeek', '40', '--petVoice', '50')
+  Save-RenderedSheet 'presents' @(
+    (New-Still 'free resets, and usage going 2x' ($everyone + @('--now', '1797706800', '--claudeBoost', '2@1799020800', '--claudeResets', '1797969600', '--codexResets', '1797969600', '--voiceResets', '1797969600'))),
+    (New-Still 'pointed at' ($everyone + @('--now', '1797706800', '--claudeBoost', '2@1799020800', '--claudeResets', '1797969600', '--offerHover'))),
+    (New-Still 'two, one on its last day' ($everyone + @('--now', '1797706800', '--claudeBoost', '2@1799020800', '--claudeResets', '1797735600,1797969600', '--codexResets', '1797735600'))),
+    (New-Still 'used' ($everyone + @('--now', '1797706800', '--claudeResets', 'none', '--opening', '0.6'))),
+    (New-Still 'out of season' ($everyone + @('--now', '1784487600', '--claudeBoost', '2@1785000000', '--offerHover')))
+  ) 3 0.8 $null
 } finally {
   if ($null -ne $fromBody) {
     $fromBody.QuestionWindow.Dispose()

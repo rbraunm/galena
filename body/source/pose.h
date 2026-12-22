@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "offers.h"
 #include "pets.h"
 #include "usage.h"
 
@@ -51,6 +52,7 @@ struct Frame {
   float knobShown = 0.0f;
   UsageLights usage;
   Pets pets;
+  Offers offers;
 };
 
 const MoodPose* findMood(std::string_view name);
