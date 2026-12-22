@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+import uuid
 from unittest import mock
 
 from galenaClient import body, codexUsage, resets, usage
@@ -102,7 +103,7 @@ class AskedCodexUsage(unittest.TestCase):
       json.dump(behaviour, written)
     try:
       with mock.patch.dict(os.environ, {"GALENA_TEST_MARKER": "from the tools"}):
-        return codexUsage.askCodexUsage([sys.executable, standIn, behaviourPath], self.path("asking"),
+        return codexUsage.askCodex("account/rateLimits/read", None, [sys.executable, standIn, behaviourPath], self.path("asking"),
           usage.signInEnvironment(), waitSeconds)
     finally:
       with open(behaviourPath + ".record.json", encoding="utf-8") as recordFile:
@@ -130,6 +131,49 @@ class AskedCodexUsage(unittest.TestCase):
       self.ask({"silent": True}, waitSeconds=3)
     self.assertFalse(processAlive(self.record["processID"]))
     self.assertFalse(processAlive(self.record["childID"]))
+
+
+class UsedReset(unittest.TestCase):
+  def setUp(self):
+    folder = tempfile.TemporaryDirectory()
+    self.addCleanup(folder.cleanup)
+    self.addCleanup(codexUsage.readAgain.clear)
+    self.path = lambda name: os.path.join(folder.name, name)
+
+  def use(self, behaviour, waitSeconds=20):
+    """Uses a reset of the stand-in's, and returns the outcome and the key it was asked with."""
+    behaviourPath = self.path("behaviour.json")
+    with open(behaviourPath, "w", encoding="utf-8") as written:
+      json.dump(behaviour, written)
+    try:
+      return codexUsage.useReset([sys.executable, standIn, behaviourPath], self.path("codex"), waitSeconds)
+    finally:
+      with open(behaviourPath + ".record.json", encoding="utf-8") as recordFile:
+        record = json.load(recordFile)
+      self.assertEqual(record["methods"][:3], ["initialize", "initialized", "account/rateLimitResetCredit/consume"])
+      parameters = record["parameters"]["account/rateLimitResetCredit/consume"]
+      self.assertEqual(list(parameters), ["idempotencyKey"])
+      self.key = str(uuid.UUID(parameters["idempotencyKey"]))
+
+  def testAUsedResetIsReadAgainAndTheNextOneHasItsOwnKey(self):
+    codexUsage.readAgain.clear()
+    self.assertEqual(self.use({"answer": {"outcome": "reset"}}), "reset")
+    self.assertTrue(codexUsage.readAgain.is_set())
+    first = self.key
+    self.assertEqual(self.use({"answer": {"outcome": "nothingToReset"}}), "nothingToReset")
+    self.assertNotEqual(self.key, first)
+
+  def testAnAttemptWhoseAnswerWasLostIsTriedAgainUnderItsOwnKey(self):
+    with self.assertRaisesRegex(usage.UsageError, "did not answer account/rateLimitResetCredit/consume within 3 seconds"):
+      self.use({"silent": True}, waitSeconds=3)
+    lost = self.key
+    with self.assertRaisesRegex(usage.UsageError, "answered the reset with 'maybe'"):
+      self.use({"answer": {"outcome": "maybe"}})
+    self.assertEqual(self.key, lost)
+    self.assertEqual(self.use({"answer": {"outcome": "alreadyRedeemed"}}), "alreadyRedeemed")
+    self.assertEqual(self.key, lost)
+    self.use({"answer": {"outcome": "reset"}})
+    self.assertNotEqual(self.key, lost)
 
 
 class WatchedCodexUsage(unittest.TestCase):
@@ -221,6 +265,28 @@ class WatchedCodexUsage(unittest.TestCase):
         running.send("pet codexWeek unknown")
         usage.resend.now()
         self.assertEqual(running.within(2, "pet", "codexSession=12 codexWeek=30 voice=unknown"), "codexSession=12 codexWeek=30 voice=unknown")
+      finally:
+        stop.set()
+        usage.resend.now()
+        watcher.join(10)
+
+  def testAUsedResetIsReadAtOnce(self):
+    self.addCleanup(codexUsage.readAgain.clear)
+    running = self.startBody()
+    window = lambda percent: codexUsage.Window(percent, datetime.datetime.now(utc) + datetime.timedelta(days=3))
+    readings = [codexUsage.CodexUsage(None, window(90.0)), codexUsage.CodexUsage(None, window(0.0))]
+    stop = threading.Event()
+    watcher = threading.Thread(target=codexUsage.watchCodexUsage,
+      kwargs={"read": lambda: readings.pop(0), "pipe": running.pipe, "stop": stop, "poll": 60, "jitter": 0, "refresh": 60})
+    with self.assertLogs("galena.usage.codex", "INFO"):
+      watcher.start()
+      try:
+        before = "codexSession=unknown codexWeek=90 voice=unknown"
+        self.assertEqual(running.within(5, "pet", before), before)
+        codexUsage.readAgain.set()
+        usage.resend.now()
+        after = "codexSession=unknown codexWeek=0 voice=unknown"
+        self.assertEqual(running.within(5, "pet", after), after)
       finally:
         stop.set()
         usage.resend.now()

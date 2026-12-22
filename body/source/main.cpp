@@ -39,6 +39,10 @@ constexpr float volumePerDragPixel = 1.0f;
 constexpr float knobLingerSeconds = 1.2f;
 constexpr float usagePillFadeSeconds = 0.3f;
 const wchar_t* const windowClassName = L"galenaBody";
+const wchar_t* const claudeUsagePage = L"https://claude.ai/settings/usage";
+constexpr float resetWantedSeconds = 30.0f;
+constexpr float resetTakenSeconds = 180.0f;
+constexpr float resetNewsSeconds = 15.0f;
 
 struct Options {
   std::wstring pipeName = L"galena";
@@ -359,7 +363,8 @@ class Body {
           CloseHandle(timer);
           return exitCode;
         }
-        if (questionWindow && IsDialogMessageW(questionWindow->handle(), &message)) {
+        if ((questionWindow && IsDialogMessageW(questionWindow->handle(), &message))
+            || (resetWindow && IsDialogMessageW(resetWindow->handle(), &message))) {
           continue;
         }
         TranslateMessage(&message);
@@ -367,6 +372,11 @@ class Body {
       }
     }
   }
+
+  struct ResetUse {
+    bool taken;
+    std::chrono::steady_clock::time_point since;
+  };
 
   struct Utterance {
     Recording recording;
@@ -403,6 +413,15 @@ class Body {
         wantsPress = wParam != 0;
         return 0;
       case questionMessage:
+        if (resetWindow && reinterpret_cast<HWND>(wParam) == resetWindow->handle()) {
+          const bool confirmed = resetWindow->takeOutcome().starts_with("answered");
+          resetWindow.reset();
+          if (confirmed) {
+            resetUse = ResetUse{false, std::chrono::steady_clock::now()};
+          }
+          note(confirmed ? "the Codex reset is to be used" : "the Codex reset was kept");
+          return 0;
+        }
         if (questionWindow) {
           std::string outcome = questionWindow->takeOutcome();
           SecretEntry entry = questionWindow->takeEntry();
@@ -450,7 +469,8 @@ class Body {
           grabOffset = POINT{cursor.x - position.x, cursor.y - position.y};
           dragging = true;
           pressStart = cursor;
-          draggedPastThreshold = !onUsage(lParam);
+          pressedGift = giftToPress(lParam);
+          draggedPastThreshold = !pressedGift && !onUsage(lParam);
         }
         SetCapture(target);
         return 0;
@@ -509,6 +529,10 @@ class Body {
       case WM_SETCURSOR: {
         POINT cursor{};
         GetCursorPos(&cursor);
+        if (LOWORD(lParam) == HTCLIENT && !dragging && giftToPress(MAKELPARAM(cursor.x - position.x, cursor.y - position.y))) {
+          SetCursor(LoadCursorW(nullptr, IDC_HAND));
+          return TRUE;
+        }
         if (LOWORD(lParam) == HTCLIENT && (turning || onKnob(MAKELPARAM(cursor.x - position.x, cursor.y - position.y)))) {
           SetCursor(LoadCursorW(nullptr, IDC_SIZENS));
           return TRUE;
@@ -516,7 +540,13 @@ class Body {
         return DefWindowProcW(target, message, wParam, lParam);
       }
       case WM_LBUTTONUP:
-        if (dragging && !draggedPastThreshold) {
+        if (dragging && !draggedPastThreshold && pressedGift) {
+          try {
+            unwrap(*pressedGift);
+          } catch (const std::exception& error) {
+            warn(std::string("the present did not open: ") + error.what());
+          }
+        } else if (dragging && !draggedPastThreshold) {
           usagePinned = !usagePinned;
         } else if (dragging) {
           writePlace(options.placePath, position);
@@ -553,6 +583,7 @@ class Body {
         return 0;
       case WM_DESTROY:
         questionWindow.reset();
+        resetWindow.reset();
         if (saving.joinable()) {
           saving.join();
         }
@@ -587,6 +618,86 @@ class Body {
 
   bool onQuestionLetter(LPARAM point) const {
     return questionWaiting() && onLetter(shownFrame, pixelScale, clientPoint(point));
+  }
+
+  // ElevenLabs' present has nothing to open: its reset is given by hand.
+  std::optional<std::size_t> giftToPress(LPARAM point) const {
+    if (onPowerButton(point) || onQuestionLetter(point) || onKnob(point)) {
+      return std::nullopt;
+    }
+    for (const std::size_t index : {codexGift, claudeGift}) {
+      if (onGift(shownFrame, pixelScale, clientPoint(point), index)) {
+        return index;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // Claude's reset can only be used on claude.ai, so its present opens that page. Codex's is used by the tools, once the
+  // person has confirmed it in the window.
+  void unwrap(std::size_t index) {
+    const std::time_t clock = std::time(nullptr);
+    if (index == voiceGift) {
+      throw std::runtime_error("the voice's present does not open");
+    }
+    if (openResets(offers[index], clock) == 0) {
+      throw std::runtime_error(std::string("there is no present for ") + offerValueNames[index]);
+    }
+    if (index == claudeGift) {
+      if (!options.hidden && reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", claudeUsagePage, nullptr, nullptr, SW_SHOWNORMAL)) <= 32) {
+        throw windowsFailure("open Claude's usage page");
+      }
+      note("Claude's usage page was opened from its present");
+      return;
+    }
+    if (resetUse) {
+      throw std::runtime_error("the Codex reset is already being used");
+    }
+    if (resetWindow) {
+      if (!options.hidden) {
+        SetForegroundWindow(resetWindow->handle());
+      }
+      return;
+    }
+    const auto used = [this](const char* name) {
+      const std::optional<int>& percent = petReadings[petValueIndex(name)].percent;
+      return percent ? std::to_string(*percent) + "% used" : std::string("not known");
+    };
+    Question confirmation;
+    confirmation.title = "Use a free Codex reset?";
+    confirmation.detail = "It refills Codex's session (" + used("codexSession") + ") and week (" + used("codexWeek")
+      + ") now. It cannot be undone.";
+    const std::wstring end = soonestResetEnd(offers[index], clock);
+    if (!end.empty()) {
+      confirmation.detail += " The reset must be used by " + narrow(end) + ".";
+    }
+    confirmation.choices = {"Use the reset"};
+    resetNews.clear();
+    resetWindow = std::make_unique<QuestionWindow>(confirmation, SecretEntry{}, window, !options.hidden);
+    note("the Codex present asks whether to use the reset");
+  }
+
+  void tellReset(const std::wstring& words) {
+    resetUse.reset();
+    resetNews = words;
+    resetNewsAt = std::chrono::steady_clock::now();
+  }
+
+  // A confirmation nobody takes up soon is dropped, so that tools starting later cannot use a reset the person has given
+  // up on.
+  std::wstring resetWords(std::chrono::steady_clock::time_point now) {
+    const auto since = [now](std::chrono::steady_clock::time_point start) { return std::chrono::duration<float>(now - start).count(); };
+    if (resetUse && since(resetUse->since) > (resetUse->taken ? resetTakenSeconds : resetWantedSeconds)) {
+      warn(resetUse->taken ? "the tools never told how the Codex reset went" : "no tools took up the Codex reset; it was not used");
+      tellReset(resetUse->taken ? L"no word on the reset \u00b7 check Codex's usage" : L"not used \u00b7 Galena's tools did not answer");
+    }
+    if (resetUse) {
+      return L"using the Codex reset";
+    }
+    if (!resetNews.empty() && since(resetNewsAt) > resetNewsSeconds) {
+      resetNews.clear();
+    }
+    return resetNews;
   }
 
   bool questionWaiting() const {
@@ -923,6 +1034,27 @@ class Body {
       takeOffer(index, offerValue(index, "offer " + name, rest.substr(split + 1)));
       return "ok";
     }
+    if (verb == "unwrap") {
+      unwrap(offerIndex(rest));
+      return "ok";
+    }
+    if (verb == "wanted" && rest.empty()) {
+      if (!resetUse || resetUse->taken) {
+        return "ok none";
+      }
+      resetUse = ResetUse{true, std::chrono::steady_clock::now()};
+      return std::string("ok ") + offerValueNames[codexGift];
+    }
+    if (verb == "resetDone") {
+      if (rest.empty()) {
+        throw std::runtime_error("resetDone takes how the reset went, in percent-encoded words");
+      }
+      if (!resetUse || !resetUse->taken) {
+        throw std::runtime_error("no reset is being used");
+      }
+      tellReset(widen(percentDecoded(rest)));
+      return "ok";
+    }
     if (verb == "where" && rest.empty()) {
       return "ok " + std::to_string(position.x) + " " + std::to_string(position.y);
     }
@@ -1086,6 +1218,7 @@ class Body {
     motion.giftPills = giftPills;
     boostPill = fade(boostPill, overBoost, elapsed);
     motion.boostPill = boostPill;
+    motion.news[codexGift] = resetWords(now);
     motion.moving = moving;
     return offersFrom(offers, std::time(nullptr), motion);
   }
@@ -1177,6 +1310,11 @@ class Body {
   float boostPill = 0.0f;
   std::array<std::optional<std::chrono::steady_clock::time_point>, giftCount> arrivingAt;
   std::array<std::optional<std::chrono::steady_clock::time_point>, giftCount> openingAt;
+  std::optional<std::size_t> pressedGift;
+  std::unique_ptr<QuestionWindow> resetWindow;
+  std::optional<ResetUse> resetUse;
+  std::wstring resetNews;
+  std::chrono::steady_clock::time_point resetNewsAt;
   POINT pressStart{};
   Frame shownFrame;
   int volume = recordedVolume;

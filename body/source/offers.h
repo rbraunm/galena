@@ -59,6 +59,7 @@ struct OfferMotion {
   std::array<std::optional<float>, giftCount> arriving;
   std::array<std::optional<float>, giftCount> opening;
   float boostPill = 0.0f;
+  std::array<std::wstring, giftCount> news;
   bool moving = false;
 };
 
@@ -67,4 +68,5 @@ std::time_t offerMoment(const std::string& subject, const std::string& text);
 OfferValue offerValue(std::size_t index, const std::string& subject, const std::string& text);
 std::string offerText(std::size_t index, const OfferValue& value);
 int openResets(const OfferValue& value, std::time_t now);
+std::wstring soonestResetEnd(const OfferValue& value, std::time_t now);
 Offers offersFrom(const OfferValues& values, std::time_t now, const OfferMotion& motion);

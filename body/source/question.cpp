@@ -736,7 +736,7 @@ void QuestionWindow::finish(int choice) {
     }
   }
   ShowWindow(window, SW_HIDE);
-  PostMessageW(bodyWindow, questionMessage, 0, 0);
+  PostMessageW(bodyWindow, questionMessage, reinterpret_cast<WPARAM>(window), 0);
 }
 
 void QuestionWindow::toggleShown(std::size_t index) {

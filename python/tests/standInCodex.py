@@ -1,8 +1,8 @@
-"""Stands in for codex.exe app-server answering account/rateLimits/read over JSON-RPC on standard input and output. Its
+"""Stands in for codex.exe app-server answering one request over JSON-RPC on standard input and output. Its
 first argument is a JSON file saying how to behave; the rest are the arguments codex.exe would get. It records what it
 was started with in that file's name plus .record.json.
 
-  {"answer": {...}}                        answers account/rateLimits/read with this result
+  {"answer": {...}}                        answers the request after initialize with this result
   {"refuse": "reason"}                     answers it with an error
   {"silent": true}                         never answers it, and starts a child that would outlive it
   {"exitAt": "account/rateLimits/read"}    exits with code 3 when asked that
@@ -19,7 +19,7 @@ with open(behaviourPath, encoding="utf-8") as behaviourFile:
   behaviour = json.load(behaviourFile)
 record = {"arguments": sys.argv[2:], "folder": os.getcwd(), "processID": os.getpid(),
   "environmentNames": sorted(os.environ), "consoleWindow": bool(ctypes.windll.kernel32.GetConsoleWindow()),
-  "methods": []}
+  "methods": [], "parameters": {}}
 
 
 def keepRecord():
@@ -37,6 +37,7 @@ for line in sys.stdin:
   message = json.loads(line)
   method = message.get("method")
   record["methods"].append(method)
+  record["parameters"][method] = message.get("params")
   keepRecord()
   if "id" not in message:
     continue

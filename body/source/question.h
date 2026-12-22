@@ -35,7 +35,7 @@ std::string percentEncoded(const std::string& text);
 std::string percentDecoded(const std::string& text);
 Question parseQuestion(const std::string& spec);
 
-// The window a waiting question opens in, on the person's click. It tells the body it is done with questionMessage;
+// The window a waiting question opens in, on the person's click. It tells the body it is done with questionMessage and its handle;
 // the body then takes the outcome: "cancelled" ("closed" for one that only reveals secrets), or "answered choice=<chosen> field=<name>,<kind>,<value>...", every
 // value percent-encoded. A question with a secret answers "answered choice=<chosen> field=... secret=<name>...
 // saved=<path>" with no secret's value in it, and hands the entry for OpenBao over apart, by takeEntry.

@@ -1,7 +1,8 @@
 """The Codex plan's usage: its session window (5 hours) and its week, asked of a codex app-server Galena starts for the
 purpose. Codex answers with its own sign-in; Galena never handles a token, and no model is asked anything. The
-request it answers (account/rateLimits/read, over the app server's JSON-RPC on standard input and output) is marked
-experimental, so an answer of any other shape is an error, never a guess. The body's Codex pet shows it."""
+requests it answers (account/rateLimits/read, and account/rateLimitResetCredit/consume to use a free reset, over the app
+server's JSON-RPC on standard input and output) are marked experimental, so an answer of any other shape is an error,
+never a guess. The body's Codex pet shows the usage."""
 import dataclasses
 import datetime
 import json
@@ -13,6 +14,8 @@ import shutil
 import subprocess
 import threading
 import time
+import uuid
+from urllib.parse import quote
 
 from galenaClient import body, offers
 from galenaClient import resets as resetsModule
@@ -27,6 +30,16 @@ windowNames = {sessionMinutes: "session", weekMinutes: "week"}
 petNames = {"session": "codexSession", "week": "codexWeek"}
 answerSeconds = 60.0
 exitSeconds = 10.0
+wantedPollSeconds = 1.0
+resetOutcomes = {
+  "reset": "the Codex reset was used",
+  "nothingToReset": "not used: too little of Codex's limits is used",
+  "noCredit": "Codex holds no free reset",
+  "alreadyRedeemed": "an earlier try had already used the reset",
+}
+unsureWords = "not confirmed: check Codex's usage"
+readAgain = threading.Event()
+resetLock = threading.Lock()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -103,9 +116,9 @@ def codexCommand(environment):
   return [found]
 
 
-def askCodexUsage(command, folder, environment, waitSeconds=answerSeconds):
-  """Starts command (codex.exe, or a stand-in) as an app server in folder, asks it for its rate limits, and returns
-  the answer's result. The process is ended however this returns."""
+def askCodex(method, params, command, folder, environment, waitSeconds=answerSeconds):
+  """Starts command (codex.exe, or a stand-in) as an app server in folder, asks it one request, and returns the answer's
+  result. The process is ended however this returns."""
   os.makedirs(folder, exist_ok=True)
   job = KillingJob()
   try:
@@ -163,7 +176,7 @@ def askCodexUsage(command, folder, environment, waitSeconds=answerSeconds):
 
     request(1, "initialize", {"clientInfo": {"name": "galena", "version": "1"}})
     send({"jsonrpc": "2.0", "method": "initialized"})
-    answer = request(2, "account/rateLimits/read", None)
+    answer = request(2, method, params)
     process.stdin.close()
     return answer
   finally:
@@ -179,7 +192,70 @@ def askCodexUsage(command, folder, environment, waitSeconds=answerSeconds):
 
 def readCodexUsage(command=None, folder=None):
   environment = signInEnvironment()
-  return parseCodexUsage(askCodexUsage(command or codexCommand(environment), folder or codexFolder(), environment))
+  return parseCodexUsage(askCodex("account/rateLimits/read", None, command or codexCommand(environment),
+    folder or codexFolder(), environment))
+
+
+def resetKey(path):
+  """The key of the reset attempt not yet settled, or a new one. Codex uses one reset for one key, however often it is
+  asked, so an attempt whose answer was lost is tried again under its own key."""
+  try:
+    with open(path, encoding="utf-8") as stored:
+      return str(uuid.UUID(stored.read().strip()))
+  except FileNotFoundError:
+    pass
+  except ValueError as error:
+    raise UsageError(f"{path} does not hold a reset attempt's key: {error}") from error
+  key = str(uuid.uuid4())
+  os.makedirs(os.path.dirname(path), exist_ok=True)
+  partial = path + ".partial"
+  with open(partial, "w", encoding="utf-8") as stored:
+    stored.write(key)
+  os.replace(partial, path)
+  return key
+
+
+def useReset(command=None, folder=None, waitSeconds=answerSeconds):
+  """Uses one free Codex reset, which cannot be undone, and returns Codex's outcome, one of resetOutcomes. When this
+  raises, the reset may or may not have been used; the next call settles that same attempt."""
+  with resetLock:
+    environment = signInEnvironment()
+    folder = folder or codexFolder()
+    command = command or codexCommand(environment)
+    path = os.path.join(folder, "resetAttempt.txt")
+    answer = askCodex("account/rateLimitResetCredit/consume", {"idempotencyKey": resetKey(path)}, command, folder, environment,
+      waitSeconds)
+    outcome = field(answer, "outcome", (str,), "reset ")
+    if outcome not in resetOutcomes:
+      raise UsageError(f"codex app-server answered the reset with {outcome!r}, not one of {', '.join(resetOutcomes)}")
+    os.remove(path)
+  log.info(f"asked Codex to use a free reset: {outcome}")
+  readAgain.set()
+  usage.resend.now()
+  return outcome
+
+
+def watchWantedReset(use=useReset, pipe=body.pipeName, stop=None, poll=wantedPollSeconds):
+  """Uses a Codex reset when the person confirms it at the body's present, and tells the body how it went."""
+  stop = stop or threading.Event()
+  lastError = None
+  while not stop.wait(poll):
+    try:
+      if body.sendCommand("wanted", pipe) == "none":
+        lastError = None
+        continue
+      try:
+        words = resetOutcomes[use()]
+      except (UsageError, OSError) as error:
+        log.error(f"the Codex reset was not confirmed: {error}")
+        words = unsureWords
+      body.sendCommand(f"resetDone {quote(words, safe='-._~')}", pipe)
+    except body.BodyNotRunning:
+      continue
+    except body.BodyError as error:
+      if str(error) != lastError:
+        log.warning(f"the body could not be asked about a reset: {error}")
+      lastError = str(error)
 
 
 def shownValues(codex, now):
@@ -217,7 +293,8 @@ def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=N
   backOff = poll
   shown = None
   while not stop.is_set():
-    if time.monotonic() >= nextRead:
+    if readAgain.is_set() or time.monotonic() >= nextRead:
+      readAgain.clear()
       try:
         codex = read()
         backOff = poll

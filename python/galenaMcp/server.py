@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, deploy, history, offers, plans, speech, usage
+from galenaClient import body, codexUsage, deploy, history, offers, plans, speech, usage
 from galenaClient import question as questions
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
@@ -31,7 +31,7 @@ def attempt(action):
   try:
     return action()
   except (body.BodyError, deploy.DeployError, offers.OfferError, PhraseError, questions.QuestionError, VoiceError,
-      SecretStoreError, ValueError, OSError) as error:
+      SecretStoreError, usage.UsageError, ValueError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -203,6 +203,19 @@ def forgetOffer(offerID: str) -> dict:
     usage.resend.now()
     return {"offers": [offer.offerID for offer in book.current(datetime.datetime.now(datetime.timezone.utc))]}
   return attempt(forget)
+
+
+@server.tool()
+def useCodexReset() -> dict:
+  """Uses one of the owner's free Codex resets, which refills Codex's limits now and cannot be undone: only when the owner
+  has asked for it to be used, at the point they named. Read readPlans first. The outcome is reset (used), nothingToReset
+  (too little is used yet; the reset is still held), noCredit (none held) or alreadyRedeemed (an earlier attempt whose
+  answer was lost had used it). An error leaves it unsure; calling again settles the same attempt and uses no second one.
+  The owner can also use it by clicking Codex's present."""
+  def use():
+    outcome = codexUsage.useReset()
+    return {"outcome": outcome, "meaning": codexUsage.resetOutcomes[outcome]}
+  return attempt(use)
 
 
 @server.tool()

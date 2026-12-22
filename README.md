@@ -310,6 +310,14 @@ shows whose it is and how long is left, `Claude reset · 3 days left`, or on the
 present drops in; one gone before its end was used, and opens: the lid goes up, a blue light rises out and it fades. One
 forgotten by hand opens the same way. One that ends is simply gone.
 
+**Clicking a present uses the reset, or goes to where it can be used.** Claude's opens claude.ai's Settings > Usage page,
+the only place its reset can be used. Codex's opens a window that asks first, since a reset cannot be undone; once
+confirmed, the tools ask Codex to use it (`account/rateLimitResetCredit/consume`, in `codexUsage.py`) and the present
+says how it went. The body only hands the confirmation over, with `wanted`, and drops one that no tools take up within 30
+seconds. Each attempt has a key kept in `%LOCALAPPDATA%\galena\usage\codex\resetAttempt.txt` until Codex settles it, so
+an attempt whose answer was lost is tried again without using a second reset. `useCodexReset` is the same as a tool, for
+when the owner asks the session to use it. ElevenLabs' present does not open.
+
 **While Claude's usage goes further**, Galena's face carries a sign of it: a string of Christmas lights along its top
 edge in December and January, and a green circle with the factor (`2×`) in the corner for the rest of the year. Pointing
 at it shows the factor and when it ends. `seasons` in `offers.cpp` holds which months wear which sign, so another season
@@ -371,6 +379,9 @@ The body takes one command per line (UTF-8) on `\\.\pipe\galena` and answers eac
 | `offer` | `ok claudeResets=<times, none or unknown> codexResets=<...> voiceResets=<...> claudeBoost=<factor>@<time>, none or unknown` | the free resets held and the boost, as shown |
 | `offer <claudeResets, codexResets or voiceResets> <times, none or unknown>` | `ok` | sets when each free reset held must be used by, comma separated, in whole seconds since 1970 or `never`, for `usageHoldSeconds`; it is not kept |
 | `offer claudeBoost <<factor>@<time>, none or unknown>` | `ok` | sets how many times as far Claude's usage goes and until when, as `2@1767484800`, for `usageHoldSeconds`; it is not kept |
+| `unwrap <claudeResets or codexResets>` | `ok` | opens a present, as a click on it does: Claude's usage page (a hidden body opens none), or the window that asks whether to use the Codex reset |
+| `wanted` | `ok <none or codexResets>` | the reset the person has confirmed, handed over once |
+| `resetDone <words>` | `ok` | ends the use of the reset handed over; its present shows the words, percent-encoded, for 15 seconds |
 | `where` | `ok <left> <top>` | the body's place on the desktop, in pixels |
 | `move <left> <top>` | `ok` | moves the body and keeps the place |
 | `quit` | `ok` | closes the body and leaves the session running |

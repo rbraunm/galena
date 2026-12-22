@@ -1,11 +1,13 @@
 import os
 import subprocess
+import threading
 import time
 import unittest
 
-from galenaClient import body
+from galenaClient import body, codexUsage, usage
 from picture import Picture
 from runningBody import RunningBody, bodyProgram
+from testQuestion import QuestionWindow, cancelID, firstChoiceID
 from testUsage import Folder, canvasTop, hueApart, hueOf, lightColors, rgbOf, scale, shadeColor, shellColor, transparent
 
 noon = 1797706800  # 2026-12-19 19:00 UTC, mid-month so that the month is the same in every time zone
@@ -96,6 +98,93 @@ class OfferCommand(Folder):
     onlyBoost = "claudeResets=unknown codexResets=unknown voiceResets=unknown claudeBoost=2@4102444800"
     self.assertEqual(running.within(3, "offer", onlyBoost), onlyBoost)
     self.assertEqual(running.within(3, "offer", nothingKnown), nothingKnown)
+
+
+class PressedPresent(Folder):
+  def setUp(self):
+    super().setUp()
+    self.running = RunningBody(self.path("place.txt"))
+    self.addCleanup(self.running.close)
+
+  def refusal(self, line):
+    with self.assertRaises(body.BodyError) as raised:
+      self.running.send(line)
+    return str(raised.exception)
+
+  def confirm(self):
+    self.running.send("offer codexResets 4102444800")
+    self.running.send("unwrap codexResets")
+    QuestionWindow(self.running.process.pid).click(firstChoiceID)
+
+  def testOnlyAPresentThatIsThereOpens(self):
+    self.assertEqual(self.refusal("unwrap codexResets"), "there is no present for codexResets")
+    self.running.send("offer claudeResets 4102444800")
+    self.running.send("offer voiceResets 4102444800")
+    self.assertEqual(self.running.send("unwrap claudeResets"), "")
+    self.assertEqual(self.running.send("wanted"), "none")
+    self.assertEqual(self.refusal("unwrap voiceResets"), "the voice's present does not open")
+
+  def testAResetIsWantedOnlyOnceThePersonConfirmsItAndIsHandedOverOnce(self):
+    self.running.send(f"offer codexResets {summer + 100 * 365 * day}")
+    self.running.send("pet codexWeek 71")
+    self.running.send("unwrap codexResets")
+    self.assertEqual(self.running.send("wanted"), "none")
+    window = QuestionWindow(self.running.process.pid)
+    title, detail = window.labels()
+    self.assertEqual(title, "Use a free Codex reset?")
+    until = time.localtime(summer + 100 * 365 * day)
+    ends = f"{time.strftime('%A, %B', until)} {until.tm_mday} at {time.strftime('%I:%M %p', until).lstrip('0')}"
+    self.assertEqual(detail, "It refills Codex's session (not known) and week (71% used) now. It cannot be undone. "
+      f"The reset must be used by {ends}.")
+    window.click(cancelID)
+    self.assertEqual(self.running.send("wanted"), "none")
+    self.confirm()
+    self.assertEqual(self.running.within(2, "wanted", "codexResets"), "codexResets")
+    self.assertEqual(self.running.send("wanted"), "none")
+    self.assertEqual(self.refusal("unwrap codexResets"), "the Codex reset is already being used")
+    self.assertEqual(self.running.send("resetDone used"), "")
+    self.assertEqual(self.refusal("resetDone used"), "no reset is being used")
+
+  def testConfirmingLeavesAWaitingQuestionAlone(self):
+    self.running.send("ask title=Which choice=One")
+    self.confirm()
+    self.assertEqual(self.running.within(2, "wanted", "codexResets"), "codexResets")
+    self.assertEqual(self.running.send("question"), "waiting")
+
+  def watch(self, use):
+    stop = threading.Event()
+    watcher = threading.Thread(target=codexUsage.watchWantedReset, args=(use, self.running.pipe, stop, 0.05))
+    watcher.start()
+    self.addCleanup(watcher.join, 10)
+    self.addCleanup(stop.set)
+
+  def testTheToolsUseAConfirmedResetOnceAndTellTheBody(self):
+    used = []
+    self.watch(lambda: used.append(True) or "reset")
+    time.sleep(0.3)
+    self.assertEqual(used, [])
+    self.confirm()
+    deadline = time.monotonic() + 5
+    while not used and time.monotonic() < deadline:
+      time.sleep(0.05)
+    time.sleep(0.3)
+    self.assertEqual(used, [True])
+    self.assertEqual(self.refusal("resetDone used"), "no reset is being used")
+
+  def testAResetThatFailsIsLoggedAndCanBeTriedAgain(self):
+    failed = threading.Event()
+
+    def use():
+      failed.set()
+      raise usage.UsageError("codex app-server did not answer")
+
+    with self.assertLogs("galena.usage.codex", "ERROR") as logged:
+      self.watch(use)
+      self.confirm()
+      self.assertTrue(failed.wait(5))
+      time.sleep(0.3)
+    self.assertEqual(logged.output, ["ERROR:galena.usage.codex:the Codex reset was not confirmed: codex app-server did not answer"])
+    self.assertEqual(self.running.send("unwrap codexResets"), "")
 
 
 class RenderedOffers(Folder):

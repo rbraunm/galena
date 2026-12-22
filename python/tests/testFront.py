@@ -109,7 +109,7 @@ class FrontTests(unittest.TestCase):
     self.assertEqual(self.withFront(work, galenaWorker),
       ["ask", "awaitAnswer", "forgetOffer", "forgetPhrase", "gesture", "greet", "listLines", "listPhrases",
         "noteOffer", "readPlans", "reloadGalena", "restartBody", "savePhrase", "say", "sayPhrase", "setMood", "showSecret",
-        "stopSpeaking", "withdrawQuestion", "writeLine"])
+        "stopSpeaking", "useCodexReset", "withdrawQuestion", "writeLine"])
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ BoostSkin skinFor(std::time_t now) {
 
 std::wstring formatted(std::time_t moment, const wchar_t* format) {
   const std::tm local = localTime(moment);
-  std::array<wchar_t, 32> words{};
+  std::array<wchar_t, 64> words{};
   if (std::wcsftime(words.data(), words.size(), format, &local) == 0) {
     throw std::runtime_error("the time " + std::to_string(moment) + " could not be written out");
   }
@@ -150,6 +150,11 @@ int openResets(const OfferValue& value, std::time_t now) {
   return static_cast<int>(std::count_if(value.resets.begin(), value.resets.end(), [now](std::time_t until) { return until > now; }));
 }
 
+std::wstring soonestResetEnd(const OfferValue& value, std::time_t now) {
+  const auto soonest = std::upper_bound(value.resets.begin(), value.resets.end(), now);
+  return soonest == value.resets.end() || *soonest == never ? std::wstring() : formatted(*soonest, L"%A, %B %#d at %#I:%M %p");
+}
+
 Offers offersFrom(const OfferValues& values, std::time_t now, const OfferMotion& motion) {
   Offers offers;
   for (std::size_t index = 0; index < giftCount; ++index) {
@@ -165,6 +170,10 @@ Offers offersFrom(const OfferValues& values, std::time_t now, const OfferMotion&
     const auto soonest = std::upper_bound(resets.begin(), resets.end(), now);
     gift.lastDayCount = static_cast<int>(std::count_if(soonest, resets.end(), [now](std::time_t until) { return lastDay(until, now); }));
     gift.words = giftWords(giftNames[index], gift.count, *soonest, now);
+    if (!motion.news[index].empty()) {
+      gift.words = motion.news[index];
+      gift.pill = 1.0f;
+    }
   }
   const std::optional<Boost>& boost = values[claudeBoost].boost;
   if (boost && boost->until > now) {
