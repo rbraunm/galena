@@ -11,7 +11,7 @@ claude.ai/code or the Claude app, and the colour of its mouth shows whether the 
 | Piece | Role |
 |---|---|
 | `body/` | `galena.exe`: a native C++ program that draws Galena in a transparent, always-on-top window, plays recordings, takes commands on a named pipe, and keeps the Claude session |
-| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), questions to the owner (`question.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), and resets (`resets.py`) |
+| `python/galenaClient` | The pipe client (`body.py`), the voice (`voice.py`: ElevenLabs), the lines ElevenLabs keeps (`history.py`), questions to the owner (`question.py`), the bank of saved phrases (`phrases.py`), speaking (`speech.py`), installing a build (`deploy.py`), the plan usage the usage lights show (`usage.py`, asked of `claude.exe`), the Codex usage the cat shows (`codexUsage.py`), resets (`resets.py`), offers a service does not report (`offers.py`), and all the plans read at once (`plans.py`) |
 | `python/galenaMcp` | The `galena` MCP server |
 
 ## Tools
@@ -255,11 +255,21 @@ other shape is an error, logged to `logs\usage.log`, and failed reads back off a
 cat (see **Pets**) at once and again every minute. `python -m galenaClient readCodexUsage` reads it once and prints it.
 
 **Resets.** The tools also notice a window starting over: Claude's week, Fable's week, Codex's session and week, and
-ElevenLabs' monthly credits, read every 5 minutes from `/v1/user/subscription`. A window has started over when its next reset time moves more than
-an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
+ElevenLabs' monthly credits, read every 5 minutes from `/v1/user/subscription`. A window has started over when its next
+reset time moves more than an hour later; a falling percent alone is not a reset. The reset is dated to when the old window was due to end, or to
 when it was noticed if it ended early, logged to `logs\usage.log`, and kept with each window's next reset time in
 `%LOCALAPPDATA%\galena\usage\resets.json`, so a reset while Galena was not running is noticed on its next read. A new
 Codex session and a new month of credits are told to the pets with `pet reset`; the other resets show nothing yet.
+
+**Free resets and boosts.** A service may give a free reset, which empties its usage before the window is due and must be
+used by a deadline, or for a while let usage go further (twice as far, say). `readPlans`, a tool and
+`python -m galenaClient readPlans`, reads all three plans at once: the percent used and next refill of each window, the
+free resets held and any boost. A service that cannot be read has its reason under `error` and hides no other. Codex
+reports its free resets in the answer above (`rateLimitResetCredits`). `claude.exe` reports neither, though claude.ai
+shows both under Settings > Usage, so Claude's are noted by hand with the `noteOffer` tool and kept in
+`%LOCALAPPDATA%\galena\usage\offers.json`; with none noted, there may still be one. A noted offer is dropped once it
+ends. A free Claude reset is also dropped once used: the week falls by more than 5 points to 5% or less with its reset
+time unchanged. `forgetOffer` drops one by hand. The body shows none of this yet.
 
 ### Pets
 

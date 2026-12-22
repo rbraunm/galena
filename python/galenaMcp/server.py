@@ -5,7 +5,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from facetClient.secretStore import SecretStoreError
-from galenaClient import body, deploy, history, speech, usage
+from galenaClient import body, deploy, history, offers, plans, speech, usage
 from galenaClient import question as questions
 from galenaClient.phrases import PhraseBank, PhraseError, phrasesFolder
 from galenaClient.voice import Voice, VoiceError
@@ -30,8 +30,8 @@ server = MCPServer(name="galena", instructions=(
 def attempt(action):
   try:
     return action()
-  except (body.BodyError, deploy.DeployError, PhraseError, questions.QuestionError, VoiceError, SecretStoreError, ValueError,
-      OSError) as error:
+  except (body.BodyError, deploy.DeployError, offers.OfferError, PhraseError, questions.QuestionError, VoiceError,
+      SecretStoreError, ValueError, OSError) as error:
     raise ToolError(str(error)) from error
 
 
@@ -168,6 +168,39 @@ def withdrawQuestion() -> str:
     questions.withdraw()
     return "withdrawn"
   return attempt(withdraw)
+
+
+@server.tool()
+def readPlans() -> dict:
+  """What is used of each plan Galena runs on (Claude, Codex, ElevenLabs' voice credits), read now: the percent used and
+  when each window refills, the free resets held and when each must be used by, and any time when usage goes further.
+  Codex reports its own free resets. Claude's free resets and boosts are only the ones noted with noteOffer, since
+  claude.exe does not report them: none noted does not mean there are none."""
+  return attempt(lambda: plans.readPlans(offers.OfferBook(offers.offersPath())))
+
+
+@server.tool()
+def noteOffer(service: str, kind: str, until: str, factor: float | None = None) -> dict:
+  """Notes an offer a service does not report itself, from what the owner shows (claude.ai Settings > Usage) or the
+  service publishes, and returns the IDs of all the offers noted. service is claude, codex or voice; kind is reset (a free
+  reset, used by until) or boost (usage goes factor times as far until then); until is an ISO 8601 time with its offset.
+  A noted offer is forgotten by itself once until passes, and a Claude reset once it is seen to be used."""
+  def note():
+    book = offers.OfferBook(offers.offersPath())
+    now = datetime.datetime.now(datetime.timezone.utc)
+    book.note(offers.Offer(service, kind, offers.parseMoment(until), factor), now)
+    return {"offers": [offer.offerID for offer in book.current(now)]}
+  return attempt(note)
+
+
+@server.tool()
+def forgetOffer(offerID: str) -> dict:
+  """Forgets an offer noted with noteOffer, by its ID from readPlans: it was used, withdrawn or noted wrongly."""
+  def forget():
+    book = offers.OfferBook(offers.offersPath())
+    book.forget(offerID)
+    return {"offers": [offer.offerID for offer in book.current(datetime.datetime.now(datetime.timezone.utc))]}
+  return attempt(forget)
 
 
 @server.tool()

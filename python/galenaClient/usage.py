@@ -18,7 +18,7 @@ import threading
 import time
 from ctypes import wintypes
 
-from galenaClient import body, voice
+from galenaClient import body, offers, voice
 from galenaClient import resets as resetsModule
 
 log = logging.getLogger("galena.usage")
@@ -362,11 +362,12 @@ def observeResets(resets, usage, now):
 
 
 def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, jitter=pollJitterSeconds,
-    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds, resets=None):
+    longestBackOff=longestBackOffSeconds, refresh=refreshSeconds, resets=None, offerBook=None):
   """Keeps the body's usage lights on the plan's usage until stop is set: asks every poll seconds (give or take
   jitter), backing off up to longestBackOff while asking fails, and sends the values every refresh seconds so that a
   restarted body has them and the body's hold does not lapse. A failed ask shows unknown and logs why. Each answer is
-  also given to resets, when there is one, to notice a week starting over."""
+  also given to resets, when there is one, to notice a week starting over, and to offerBook, when there is one, to
+  notice a free reset being used."""
   stop = stop or threading.Event()
   woken = resend.listen()
   usage = None
@@ -380,7 +381,9 @@ def watchUsage(read=readUsage, pipe=body.pipeName, stop=None, poll=pollSeconds, 
         backOff = poll
         if resets is not None:
           observeResets(resets, usage, datetime.datetime.now(datetime.timezone.utc))
-      except (UsageError, OSError, resetsModule.ResetError) as error:
+        if offerBook is not None and usage.week is not None:
+          offerBook.observeClaudeWeek(usage.week.percent, usage.week.resetsAt, datetime.datetime.now(datetime.timezone.utc))
+      except (UsageError, OSError, resetsModule.ResetError, offers.OfferError) as error:
         usage = None
         backOff = min(backOff * 2, longestBackOff)
         log.warning(f"the usage is unknown: {error}")

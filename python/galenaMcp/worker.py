@@ -5,7 +5,7 @@ keeps the long-term archive of this machine's Claude Code transcripts."""
 import logging
 import threading
 
-from galenaClient import archive, codexUsage, resets, usage
+from galenaClient import archive, codexUsage, offers, resets, usage
 from galenaMcp.server import server
 
 
@@ -18,7 +18,8 @@ usage.keepLog(usage.logPath())
 usage.keepLog(archive.logPath(), archive.log)
 threading.excepthook = logStoppedThread
 watch = resets.ResetWatch(resets.resetsPath())
-threading.Thread(target=usage.watchUsage, kwargs={"resets": watch}, name="usage", daemon=True).start()
+offerBook = offers.OfferBook(offers.offersPath())
+threading.Thread(target=usage.watchUsage, kwargs={"resets": watch, "offerBook": offerBook}, name="usage", daemon=True).start()
 threading.Thread(target=usage.watchVoiceCredits, args=(watch,), name="voice credits", daemon=True).start()
 threading.Thread(target=codexUsage.watchCodexUsage, args=(watch,), name="Codex usage", daemon=True).start()
 threading.Thread(target=archive.watchTranscripts, name="transcript archive", daemon=True).start()

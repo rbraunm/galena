@@ -45,6 +45,8 @@ class Window:
 class CodexUsage:
   session: Window | None
   week: Window | None
+  # When each free reset held ends; None for one with no end, or whose end Codex does not tell.
+  freeResets: tuple = ()
 
 
 def codexFolder():
@@ -61,8 +63,26 @@ def parseWindow(window, where):
   return windowNames[minutes], Window(percent, moment)
 
 
+def parseFreeResets(answer):
+  """When each free reset held ends, soonest first. Codex may count more than it lists."""
+  summary = answer.get("rateLimitResetCredits")
+  if summary is None:
+    return ()
+  where = "rateLimitResetCredits."
+  count = field(summary, "availableCount", (int,), where)
+  ends = []
+  for credit in field(summary, "credits", (list, type(None)), where) or []:
+    if field(credit, "status", (str,), where + "credits[].") != "available":
+      continue
+    ends.append(field(credit, "expiresAt", (int, type(None)), where + "credits[]."))
+  ends += [None] * (count - len(ends))
+  return tuple(datetime.datetime.fromtimestamp(end, datetime.timezone.utc) if end is not None else None
+    for end in sorted(ends, key=lambda end: (end is None, end or 0)))
+
+
 def parseCodexUsage(answer):
-  """The session and week windows in an account/rateLimits/read answer. A window Codex does not report is None."""
+  """The session and week windows in an account/rateLimits/read answer, and the free resets held. A window Codex does
+  not report is None."""
   limits = field(answer, "rateLimits", (dict,), "")
   found = {}
   for slot in ("primary", "secondary"):
@@ -73,7 +93,7 @@ def parseCodexUsage(answer):
     if name in found:
       raise UsageError(f"the Codex usage answer reports two {name} windows")
     found[name] = parsed
-  return CodexUsage(found.get("session"), found.get("week"))
+  return CodexUsage(found.get("session"), found.get("week"), parseFreeResets(answer))
 
 
 def codexCommand(environment):

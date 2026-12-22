@@ -58,6 +58,19 @@ class ParsedCodexUsage(unittest.TestCase):
     self.assertEqual(codexUsage.shownValues(codexUsage.parseCodexUsage(noWeek), before), {"session": 26, "week": None})
     self.assertEqual(codexUsage.shownValues(None, before), {"session": None, "week": None})
 
+  def testFreeResetsHeldAreGivenByWhenTheyEnd(self):
+    def credit(status, expiresAt):
+      return {"id": "one", "resetType": "codexRateLimits", "status": status, "grantedAt": 1, "expiresAt": expiresAt}
+
+    held = changed(lambda edit: edit.update(rateLimitResetCredits={"availableCount": 3, "credits": [credit("available", None),
+      credit("available", weekEnds), credit("redeemed", sessionEnds), credit("available", sessionEnds)]}))
+    self.assertEqual(codexUsage.parseCodexUsage(held).freeResets, (datetime.datetime.fromtimestamp(sessionEnds, utc),
+      datetime.datetime.fromtimestamp(weekEnds, utc), None))
+    counted = changed(lambda edit: edit.update(rateLimitResetCredits={"availableCount": 2, "credits": None}))
+    self.assertEqual(codexUsage.parseCodexUsage(counted).freeResets, (None, None))
+    none = changed(lambda edit: edit.update(rateLimitResetCredits=None))
+    self.assertEqual(codexUsage.parseCodexUsage(none).freeResets, ())
+
   def testAnAnswerOfAnotherShapeIsAnError(self):
     shapes = [
       changed(lambda edit: edit.pop("rateLimits")),
@@ -68,6 +81,8 @@ class ParsedCodexUsage(unittest.TestCase):
       changed(lambda edit: edit["rateLimits"]["primary"].update(windowDurationMins=None)),
       changed(lambda edit: edit["rateLimits"]["primary"].update(resetsAt="soon")),
       changed(lambda edit: edit["rateLimits"].update(secondary=answer["rateLimits"]["primary"])),
+      changed(lambda edit: edit.update(rateLimitResetCredits={"credits": []})),
+      changed(lambda edit: edit.update(rateLimitResetCredits={"availableCount": 1, "credits": [{"status": "available"}]})),
       [],
     ]
     for shape in shapes:
