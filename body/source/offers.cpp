@@ -68,10 +68,10 @@ std::wstring giftWords(const std::wstring& name, int count, std::time_t until, s
     return held;
   }
   if (lastDay(until, now)) {
-    return held + L" · use by " + clockTime(until);
+    return held + L" \u00b7 use by " + clockTime(until);
   }
   const std::time_t days = (until - now) / daySeconds;
-  return held + L" · " + std::to_wstring(days) + (days == 1 ? L" day left" : L" days left");
+  return held + L" \u00b7 " + std::to_wstring(days) + (days == 1 ? L" day left" : L" days left");
 }
 
 bool wholeNumber(const std::string& text) {
@@ -170,7 +170,7 @@ Offers offersFrom(const OfferValues& values, std::time_t now, const OfferMotion&
   if (boost && boost->until > now) {
     BoostSign sign;
     sign.skin = skinFor(now);
-    sign.factor = widen(boost->factor) + L"×";
+    sign.factor = widen(boost->factor) + L"\u00d7";
     sign.words = sign.factor + L" until " + (lastDay(boost->until, now) ? clockTime(boost->until) : formatted(boost->until, L"%b %#d"));
     sign.pill = motion.boostPill;
     sign.twinkles = motion.moving;
