@@ -31,6 +31,8 @@ petNames = {"session": "codexSession", "week": "codexWeek"}
 answerSeconds = 60.0
 exitSeconds = 10.0
 wantedPollSeconds = 1.0
+# Codex may still report the old usage for a moment after a reset is used.
+settleSeconds = 5.0
 resetOutcomes = {
   "reset": "the Codex reset was used",
   "nothingToReset": "not used: too little of Codex's limits is used",
@@ -281,11 +283,13 @@ def show(values, pipe=body.pipeName):
 
 
 def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=None, poll=usage.pollSeconds,
-    jitter=usage.pollJitterSeconds, longestBackOff=usage.longestBackOffSeconds, refresh=usage.refreshSeconds):
+    jitter=usage.pollJitterSeconds, longestBackOff=usage.longestBackOffSeconds, refresh=usage.refreshSeconds,
+    settle=settleSeconds):
   """Keeps the body's Codex pet on the Codex plan's usage until stop is set: reads it every poll seconds (give or take
   jitter), backing off up to longestBackOff while reading fails, and sends the values every refresh seconds so that a
   restarted body has them and the body's hold does not lapse. Each reading is logged when its values change and given
-  to resets to notice a window starting over; a new session is shown on the pet."""
+  to resets to notice a window starting over; a new session is shown on the pet. A used reset is read settle seconds
+  after it."""
   stop = stop or threading.Event()
   woken = usage.resend.listen()
   codex = None
@@ -293,8 +297,10 @@ def watchCodexUsage(resets=None, read=readCodexUsage, pipe=body.pipeName, stop=N
   backOff = poll
   shown = None
   while not stop.is_set():
-    if readAgain.is_set() or time.monotonic() >= nextRead:
+    if readAgain.is_set():
       readAgain.clear()
+      nextRead = time.monotonic() + settle
+    if time.monotonic() >= nextRead:
       try:
         codex = read()
         backOff = poll

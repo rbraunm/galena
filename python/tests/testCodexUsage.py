@@ -270,23 +270,32 @@ class WatchedCodexUsage(unittest.TestCase):
         usage.resend.now()
         watcher.join(10)
 
-  def testAUsedResetIsReadAtOnce(self):
+  def testAUsedResetIsReadOnceItHasSettled(self):
     self.addCleanup(codexUsage.readAgain.clear)
     running = self.startBody()
     window = lambda percent: codexUsage.Window(percent, datetime.datetime.now(utc) + datetime.timedelta(days=3))
     readings = [codexUsage.CodexUsage(None, window(90.0)), codexUsage.CodexUsage(None, window(0.0))]
+    readAt = []
     stop = threading.Event()
+
+    def read():
+      readAt.append(time.monotonic())
+      return readings.pop(0)
+
     watcher = threading.Thread(target=codexUsage.watchCodexUsage,
-      kwargs={"read": lambda: readings.pop(0), "pipe": running.pipe, "stop": stop, "poll": 60, "jitter": 0, "refresh": 60})
+      kwargs={"read": read, "pipe": running.pipe, "stop": stop, "poll": 60, "jitter": 0, "refresh": 60, "settle": 1})
     with self.assertLogs("galena.usage.codex", "INFO"):
       watcher.start()
       try:
         before = "codexSession=unknown codexWeek=90 voice=unknown"
         self.assertEqual(running.within(5, "pet", before), before)
+        used = time.monotonic()
         codexUsage.readAgain.set()
         usage.resend.now()
         after = "codexSession=unknown codexWeek=0 voice=unknown"
         self.assertEqual(running.within(5, "pet", after), after)
+        self.assertEqual(len(readAt), 2)
+        self.assertGreaterEqual(readAt[1] - used, 1)
       finally:
         stop.set()
         usage.resend.now()
